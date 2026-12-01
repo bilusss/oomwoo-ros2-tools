@@ -23,6 +23,7 @@ from oomwoo_coverage.coverage_planner_node import (
     _dilate,
     _flood_fill,
     _nearest_true,
+    _pass_lines,
     _peel_off_zone,
     _pt_in_zones,
     DEFAULT_TICK_HZ,
@@ -132,6 +133,61 @@ def test_decompose_no_cell_straddles_the_obstacle():
             if 10 <= r < 20:
                 assert b < 10 or a >= 20, \
                     'a cell interval must never span the obstacle'
+
+
+def test_pass_lines_sit_on_the_map_wide_lattice():
+    # a cell starting at map row 3: lattice rows 8 and 16 are its lines 5, 13;
+    # both edges open onto neighbouring cells, which clean them
+    assert _pass_lines(20, 3, 8, 0, True, True) == [5, 13]
+    assert _pass_lines(20, 3, 8, 2, True, True) == [7, 15]
+
+
+def test_pass_lines_add_a_pass_on_an_edge_that_faces_an_obstacle():
+    assert _pass_lines(20, 3, 8, 0, False, True) == [0, 5, 13]
+    assert _pass_lines(20, 3, 8, 0, False, False) == [0, 5, 13, 19]
+
+
+def test_pass_lines_dont_double_an_edge_already_on_the_lattice():
+    assert _pass_lines(17, 0, 8, 0, False, False) == [0, 8, 16]
+
+
+def test_pass_lines_put_one_pass_through_a_strip_thinner_than_the_lattice():
+    assert _pass_lines(5, 1, 8, 0, False, False) == [2]
+
+
+def _plan_ys(free, lattice, res=0.05):
+    """Plan a room with the real planner; return the distinct pass y values."""
+    from oomwoo_coverage.coverage_planner_node import CoveragePlanner
+    logs = []
+    info = SimpleNamespace(
+        resolution=res, width=free.shape[1], height=free.shape[0],
+        origin=SimpleNamespace(position=SimpleNamespace(x=0.0, y=0.0)))
+    stub = SimpleNamespace(
+        map_msg=SimpleNamespace(info=info), free_mask=free, robot_xy=(0.1, 0.1),
+        cleaning_radius=0.2, row_overlap=0.0, min_segment_len=0.2,
+        row_substep_m=0.4, long_axis_sweep=False, row_lattice=lattice,
+        global_frame='map',
+        get_logger=lambda: SimpleNamespace(info=logs.append, warn=logs.append))
+    poses = CoveragePlanner._plan_waypoints(stub)
+    return sorted({round(p.pose.position.y, 3) for p in poses}), len(poses)
+
+
+def test_cells_around_an_obstacle_share_one_pass_lattice():
+    # a sofa splits the room into four cells. Laid per cell, the passes of the
+    # cells beside the sofa start right next to the last pass of the cell
+    # below it: 5 cm apart, for a 40 cm swath
+    free = np.zeros((40, 40), dtype=bool)
+    free[1:39, 1:39] = True
+    free[15:25, 15:25] = False
+    old, n_old = _plan_ys(free, lattice=False)
+    assert min(b - a for a, b in zip(old, old[1:])) < 0.1
+    ys, n = _plan_ys(free, lattice=True)
+    gaps = [round(b - a, 3) for a, b in zip(ys, ys[1:])]
+    # one swath apart, except the pass along the far wall
+    assert gaps[:-1] == [0.4] * (len(gaps) - 1) and gaps[-1] <= 0.4
+    # the first and last passes run along the walls (rows 1 and 38)
+    assert ys[0] == 0.075 and ys[-1] == 1.925
+    assert n < n_old
 
 
 def test_nearest_true_prefers_close_cells():

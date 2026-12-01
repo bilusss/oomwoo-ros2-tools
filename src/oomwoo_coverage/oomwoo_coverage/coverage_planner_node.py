@@ -116,12 +116,18 @@ class CoveragePlanner(Node):
         # longest passes (fewer turns = more time cleaning). False = always
         # horizontal rows (the old behaviour), kept for A/B.
         self.declare_parameter('long_axis_sweep', True)
+        # lay every cell's passes on one map-wide lattice, one pass spacing
+        # apart, so two cells that share a boundary don't each run a pass
+        # along it. False = each cell starts its own passes at its first row
+        # and always adds one at its last (the old behaviour), kept for A/B.
+        self.declare_parameter('row_lattice', True)
 
         self.cleaning_radius = self.get_parameter('cleaning_radius').value
         self.row_overlap = self.get_parameter('row_overlap').value
         self.robot_radius = self.get_parameter('robot_radius').value
         self.row_substep_m = self.get_parameter('row_substep_m').value
         self.long_axis_sweep = self.get_parameter('long_axis_sweep').value
+        self.row_lattice = self.get_parameter('row_lattice').value
         self.coverage_target = self.get_parameter('coverage_target').value
         self.stop_at_target = self.get_parameter('stop_at_target').value
         self.sweep_axis = self.get_parameter('sweep_axis').value
@@ -483,14 +489,35 @@ class CoveragePlanner(Node):
                              'vertical': vertical, 'corners': corners})
             return data
 
-        def cell_waypoints(cd, major_last, minor_last):
+        def edge_open(cd, i, side):
+            """Return True if reachable floor lies past major line i (side -1 / +1)."""
+            m, r0, c_lo, vertical = cd['m'], cd['r0'], cd['c_lo'], cd['vertical']
+            idx = np.where(m[:, i] if vertical else m[i, :])[0]
+            if vertical:
+                col = c_lo + i + side
+                if not 0 <= col < reachable.shape[1]:
+                    return False
+                out = reachable[r0 + idx, col]
+            else:
+                row = r0 + i + side
+                if not 0 <= row < reachable.shape[0]:
+                    return False
+                out = reachable[row, c_lo + idx]
+            return bool(out.size and out.mean() > 0.5)
+
+        def cell_waypoints(cd, major_last, minor_last, phase=None):
             """Serpentine (x, y) waypoints for a cell entered at a given corner."""
             m, r0, c_lo, vertical = cd['m'], cd['r0'], cd['c_lo'], cd['vertical']
             h, w = m.shape
             n_major = w if vertical else h
-            major = list(range(0, n_major, step))
-            if major[-1] != n_major - 1:
-                major.append(n_major - 1)
+            if phase is None:
+                major = list(range(0, n_major, step))
+                if major[-1] != n_major - 1:
+                    major.append(n_major - 1)
+            else:
+                major = _pass_lines(
+                    n_major, (c_lo if vertical else r0), step, phase,
+                    edge_open(cd, 0, -1), edge_open(cd, n_major - 1, +1))
             if major_last:
                 major.reverse()
             pts = []
@@ -516,7 +543,7 @@ class CoveragePlanner(Node):
                 flip = not flip
             return pts
 
-        def build_sweep(cell_data):
+        def build_sweep(cell_data, phase=None):
             """Chain cells nearest-corner-first into one serpentine list."""
             wps = []
             cur = (ox + (seed[1] + 0.5) * res, oy + (seed[0] + 0.5) * res)
@@ -533,7 +560,7 @@ class CoveragePlanner(Node):
                             best = (d, ci, maj_last, min_last)
                 _, ci, maj_last, min_last = best
                 cd = remaining.pop(ci)
-                pts = cell_waypoints(cd, maj_last, min_last)
+                pts = cell_waypoints(cd, maj_last, min_last, phase)
                 if pts:
                     wps.extend(pts)
                     cur = pts[-1]
@@ -554,14 +581,24 @@ class CoveragePlanner(Node):
         # Cost-based orientation: build the sweep all-horizontal and (if enabled)
         # per-cell long-axis; keep whichever is cheaper. Never worse than the old
         # horizontal plan, and picks vertical where a tall room saves turns.
-        waypoints = build_sweep(build_cell_data(False))
-        mode = 'horizontal'
-        if self.long_axis_sweep:
-            cand = build_sweep(build_cell_data(True))
-            if sweep_cost(cand) < sweep_cost(waypoints):
-                waypoints, mode = cand, 'long-axis'
+        # With the pass lattice, every lattice offset (phase) is tried too:
+        # where the lattice falls against the walls decides how many extra
+        # edge passes the cells need.
+        phases = range(step) if self.row_lattice else (None,)
+        orientations = (False, True) if self.long_axis_sweep else (False,)
+        best = None
+        for vertical_ok in orientations:
+            cell_data = build_cell_data(vertical_ok)
+            for phase in phases:
+                cand = build_sweep(cell_data, phase)
+                cost = sweep_cost(cand)
+                if best is None or cost < best[0]:
+                    best = (cost, cand, vertical_ok, phase)
+        _, waypoints, vertical_ok, phase = best
+        mode = 'long-axis' if vertical_ok else 'horizontal'
+        lattice = '' if phase is None else f' on the pass lattice (offset {phase})'
         self.get_logger().info(
-            f'cell decomposition: {len(cells)} cells; {mode} sweep, '
+            f'cell decomposition: {len(cells)} cells; {mode} sweep{lattice}, '
             f'{len(waypoints)} waypoints')
 
         poses: List[PoseStamped] = []
@@ -1154,6 +1191,26 @@ def _contiguous_runs(cols: np.ndarray) -> List[np.ndarray]:
         return []
     breaks = np.where(np.diff(cols) > 1)[0] + 1
     return np.split(cols, breaks)
+
+
+def _pass_lines(n, base, step, phase, open_lo, open_hi):
+    """
+    Return the indices (0..n-1) of a cell's passes on the map-wide lattice.
+
+    A pass sits on every line whose map index (base + i) is phase mod step.
+    An edge with no reachable floor past it (open_lo / open_hi False) also
+    gets a pass on it, unless a lattice pass already does; an edge that opens
+    onto a neighbouring cell is left to that cell's lattice passes. A cell
+    too thin to hold a lattice line gets one pass through its middle.
+    """
+    lines = [i for i in range(n) if (base + i - phase) % step == 0]
+    if not lines:
+        return [n // 2]
+    if lines[0] > 0 and not open_lo:
+        lines.insert(0, 0)
+    if lines[-1] < n - 1 and not open_hi:
+        lines.append(n - 1)
+    return lines
 
 
 def _nearest_true(mask: np.ndarray, cx: int, cy: int, max_r: int = 25):
