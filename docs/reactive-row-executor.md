@@ -92,9 +92,11 @@ The contact-aware peel-off already built (held-bumper → rotate away from the
 pressed side, record a no-go pocket) **becomes the executor's contact reflex**,
 unchanged in spirit:
 
-- While driving a row, the executor watches `bumper_*/contact`. Sustained
-  contact **overrides** the row drive (subsumption): run the peel-off open-loop
-  on `cmd_vel`, then resume the row (or skip it if the pocket is now no-go).
+- While driving a row, the executor watches `bumper_*/contact`. Any fresh
+  contact stops forward drive (`bumper_reflex`; turning in place is still
+  allowed). Sustained contact **overrides** the row drive (subsumption): run the
+  peel-off open-loop on `cmd_vel` (back straight out, then turn in place), then
+  resume the row (or skip it if the pocket is now no-go).
 - **Edge-follow (floor-care)** is the natural next behavior on the *same* signal:
   instead of only peeling off, hug the contour (back a hair → turn out → arc in →
   re-contact) to clean right up to the object. Shared contact plumbing means the

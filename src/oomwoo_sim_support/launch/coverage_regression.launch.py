@@ -64,6 +64,11 @@ def generate_launch_description() -> LaunchDescription:
         # contact_aware:=false restores the legacy blind straight reverse escape
         # (for A/B against the bumper-directed peel-off escape)
         DeclareLaunchArgument('contact_aware', default_value='true'),
+        # escape_turn_in_place:=false restores the arc escape (reverse and turn
+        # at once); bumper_reflex:=false lets reactive passes keep driving into
+        # a contact. Both false = the escape behaviour before they were added.
+        DeclareLaunchArgument('escape_turn_in_place', default_value='true'),
+        DeclareLaunchArgument('bumper_reflex', default_value='true'),
         # metres between intra-row waypoints; smaller = tighter tracking, fewer
         # cut corners (row_substep:=1.0 restores the old coarse spacing for A/B)
         DeclareLaunchArgument('row_substep', default_value='0.4'),
@@ -119,6 +124,10 @@ def generate_launch_description() -> LaunchDescription:
                      'coverage_target': coverage_target, 'row_overlap': 0.0, 'max_retries': 1,
                      'contact_aware_escape': ParameterValue(
                          LaunchConfiguration('contact_aware'), value_type=bool),
+                     'escape_turn_in_place': ParameterValue(
+                         LaunchConfiguration('escape_turn_in_place'), value_type=bool),
+                     'bumper_reflex': ParameterValue(
+                         LaunchConfiguration('bumper_reflex'), value_type=bool),
                      'row_substep_m': ParameterValue(
                          LaunchConfiguration('row_substep'), value_type=float),
                      'long_axis_sweep': ParameterValue(

@@ -208,6 +208,12 @@ class CoveragePlanner(Node):
         # a bumper pressed continuously this long -> peel off immediately, without
         # waiting for Nav2 to give up (the iRobot "bumper held -> panic turn" rule)
         self.declare_parameter('bumper_hold_escape_sec', 1.5)
+        # back straight out for the first half of an escape, then turn in place.
+        # False restores the arc (reverse and turn at once), which can swing the
+        # robot's back into an obstacle beside it.
+        self.declare_parameter('escape_turn_in_place', True)
+        # reactive executor: no forward pass command while a bumper is pressed
+        self.declare_parameter('bumper_reflex', True)
         self.escape_after = self.get_parameter('escape_after_skips').value
         self.escape_sec = self.get_parameter('escape_sec').value
         self.escape_speed = self.get_parameter('escape_speed').value
@@ -215,6 +221,8 @@ class CoveragePlanner(Node):
         self.bumper_fresh_sec = self.get_parameter('bumper_fresh_sec').value
         self.contact_aware_escape = self.get_parameter('contact_aware_escape').value
         self.bumper_hold_escape_sec = self.get_parameter('bumper_hold_escape_sec').value
+        self.escape_turn_in_place = self.get_parameter('escape_turn_in_place').value
+        self.bumper_reflex = self.get_parameter('bumper_reflex').value
         self.consecutive_skips = 0
         self.escape_until = None
         self._bump_left_t = None       # last /bumper_left/contact time
@@ -860,12 +868,16 @@ class CoveragePlanner(Node):
                 self._start_plan()
             return
 
-        # wedge escape in progress: reverse open-loop, then hand back to Nav2
+        # escape in progress (wedge or held bumper): open-loop on /cmd_vel,
+        # then hand back to the executor
         if self.escape_until is not None:
             tw = Twist()
-            if self.get_clock().now() < self.escape_until:
-                tw.linear.x = self.escape_speed
-                tw.angular.z = self._escape_az
+            now = self.get_clock().now()
+            if now < self.escape_until:
+                left = (self.escape_until - now).nanoseconds * 1e-9
+                tw.linear.x, tw.angular.z = _escape_cmd(
+                    self.escape_sec - left, self.escape_sec, self.escape_speed,
+                    self._escape_az, self.escape_turn_in_place)
                 self.cmd_pub.publish(tw)
                 return
             self.cmd_pub.publish(tw)    # zero twist: stop cleanly
@@ -898,9 +910,12 @@ class CoveragePlanner(Node):
             self._escape_az = self._escape_angular()
             self._bump_left_held_since = None
             self._bump_right_held_since = None
+            how = f'turn {self._escape_az:+.1f}'
+            if self.escape_turn_in_place and self._escape_az != 0.0:
+                how = f'reverse, then {how}'
             self.get_logger().warn(
                 f'bumper held near waypoint {self.wp_index}: peel off '
-                f'(turn {self._escape_az:+.1f}) {self.escape_sec}s '
+                f'({how}) {self.escape_sec}s '
                 f'(escape {self.escapes_done}/{self.max_escapes})')
             self.escape_until = self.get_clock().now() \
                 + rclpy.duration.Duration(seconds=self.escape_sec)
@@ -984,8 +999,10 @@ class CoveragePlanner(Node):
         # can't loop forever (pruning still carries the sweep past it).
         if self.escapes_done <= self.max_escapes:
             self._escape_az = self._escape_angular()
-            how = 'reverse' if self._escape_az == 0.0 else \
-                f'reverse+turn {self._escape_az:+.1f} away from bumper'
+            how = 'reverse' if self._escape_az == 0.0 else (
+                f'reverse, then turn {self._escape_az:+.1f} away from bumper'
+                if self.escape_turn_in_place else
+                f'reverse+turn {self._escape_az:+.1f} away from bumper')
             self.get_logger().warn(
                 f'wedged near waypoint {self.wp_index}: no-go pocket '
                 f'recorded, {how} {self.escape_sec}s '
@@ -1081,6 +1098,12 @@ class CoveragePlanner(Node):
                 if turn > self.align_tol:
                     v = max(0.08, min(v, self.v_cruise * dist / 0.4))
             tw.linear.x = v
+        if self.bumper_reflex and (self._bumper_fresh(self._bump_left_t)
+                                   or self._bumper_fresh(self._bump_right_t)):
+            # bumper reflex: don't keep driving into a contact. Turning in
+            # place is still allowed. A robot held still by a contact is freed
+            # by the held-bumper escape or, failing that, the no-progress skip.
+            tw.linear.x = 0.0
         self.cmd_pub.publish(tw)
         self._pass_cmd_live = tw.linear.x != 0.0 or tw.angular.z != 0.0
 
@@ -1146,6 +1169,22 @@ def _pt_in_zones(x: float, y: float, zones) -> bool:
         if (x - cx) ** 2 + (y - cy) ** 2 <= r * r:
             return True
     return False
+
+
+def _escape_cmd(t: float, escape_sec: float, speed: float, az: float,
+                turn_in_place: bool = True):
+    """
+    Return (linear, angular) for an escape that started t seconds ago.
+
+    Reversing while turning away from a contact swings the robot's back
+    toward the obstacle, so the rest of the reverse pushes into it. Back
+    straight out first, then turn in place.
+    """
+    if not turn_in_place or az == 0.0:
+        return speed, az
+    if t < escape_sec / 2.0:
+        return speed, 0.0
+    return 0.0, az
 
 
 def _contiguous_runs(cols: np.ndarray) -> List[np.ndarray]:

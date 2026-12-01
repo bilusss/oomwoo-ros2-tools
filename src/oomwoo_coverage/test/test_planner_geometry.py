@@ -21,6 +21,7 @@ from oomwoo_coverage.coverage_planner_node import (
     _contiguous_runs,
     _decompose_cells,
     _dilate,
+    _escape_cmd,
     _flood_fill,
     _nearest_true,
     _peel_off_zone,
@@ -225,7 +226,7 @@ def test_coverage_complete_zeroes_but_gapfill_restart_does_not():
     assert published == []
 
 
-def test_normal_pass_tick_keeps_driving_and_marks_command_live():
+def _pass_stub(bump_left=None, bump_right=None, reflex=True, target_y=0.0):
     me, tick, _, published = _reactive_stub(dist=0.5, live=False)
     me.v_cruise, me.rotate_speed, me.k_heading, me.align_tol = 0.3, 1.0, 1.5, 0.3
     me.no_progress_sec = 10.0
@@ -233,9 +234,100 @@ def test_normal_pass_tick_keeps_driving_and_marks_command_live():
     me._drive_progress_t = None
     me._elapsed = lambda t: 0.0
     me.get_clock = lambda: SimpleNamespace(now=lambda: 0)
+    me.bumper_reflex = reflex
+    me._bump_left_t, me._bump_right_t = bump_left, bump_right
+    me.cached_poses[0].pose.position.y = target_y
+    me._bumper_fresh = lambda t: t is not None
+    return me, tick, published
+
+
+def test_normal_pass_tick_keeps_driving_and_marks_command_live():
+    me, tick, published = _pass_stub()
     tick()
     assert len(published) == 1 and published[0].linear.x == 0.3
     assert me._pass_cmd_live
+
+
+def test_bumper_reflex_stops_driving_into_a_contact():
+    for bumps in ({'bump_left': 1.0}, {'bump_right': 1.0}):
+        me, tick, published = _pass_stub(**bumps)
+        tick()
+        assert len(published) == 1
+        assert published[0].linear.x == 0.0 and published[0].angular.z == 0.0
+        assert not me._pass_cmd_live
+    _, tick, published = _pass_stub(bump_left=1.0, reflex=False)
+    tick()
+    assert published[0].linear.x == 0.3
+
+
+def test_bumper_reflex_still_turns_toward_the_target():
+    # target 0.2 rad off the heading, inside align_tol: cruise, steer 1.5 * 0.2
+    y = 0.5 * np.tan(0.2)
+    _, tick, published = _pass_stub(target_y=y)
+    tick()
+    assert published[0].linear.x == 0.3
+    assert abs(published[0].angular.z - 0.3) < 1e-9
+    me, tick, published = _pass_stub(bump_left=1.0, target_y=y)
+    tick()
+    assert published[0].linear.x == 0.0
+    assert abs(published[0].angular.z - 0.3) < 1e-9
+    assert me._pass_cmd_live
+
+
+def test_no_progress_skip_still_fires_under_the_bumper_reflex():
+    me, tick, published = _pass_stub(bump_left=1.0)
+    me._drive_best_dist, me._drive_progress_t = 0.5, 0.0
+    me._elapsed = lambda t: me.no_progress_sec
+    me.consecutive_skips = 0
+    me.get_logger = lambda: SimpleNamespace(warn=lambda msg: None)
+    tick()
+    assert published == [] and me.wp_index == 1 and me.consecutive_skips == 1
+
+
+def _escape_tick_stub(t_since_start, turn_in_place=True):
+    """Build a stand-in for _tick with an escape that started t_since_start s ago."""
+    from types import MethodType
+
+    from oomwoo_coverage.coverage_planner_node import CoveragePlanner
+    from rclpy.duration import Duration
+    from rclpy.time import Time
+
+    published = []
+    start = Time(seconds=100.0)
+    me = SimpleNamespace(
+        map_msg=object(), total_free_cells=1, ext_ratio=0.0,
+        _warn_if_no_feedback=lambda: None, stop_at_target=False,
+        finished=False, plan_started=True, _pass_cmd_live=True,
+        escape_sec=2.5, escape_speed=-0.12, _escape_az=0.6,
+        escape_turn_in_place=turn_in_place,
+        escape_until=start + Duration(seconds=2.5),
+        cmd_pub=SimpleNamespace(publish=published.append),
+        get_clock=lambda: SimpleNamespace(
+            now=lambda: start + Duration(seconds=t_since_start)))
+    return me, MethodType(CoveragePlanner._tick, me), published
+
+
+def test_escape_tick_backs_out_then_turns_then_stops():
+    for t, want in ((0.05, (-0.12, 0.0)), (1.3, (0.0, 0.6)), (2.6, (0.0, 0.0))):
+        me, tick, published = _escape_tick_stub(t)
+        tick()
+        assert len(published) == 1
+        assert (published[0].linear.x, published[0].angular.z) == want
+    assert me.escape_until is None and not me._pass_cmd_live
+    me, tick, published = _escape_tick_stub(1.3, turn_in_place=False)
+    tick()
+    assert (published[0].linear.x, published[0].angular.z) == (-0.12, 0.6)
+
+
+def test_escape_backs_straight_out_then_turns_in_place():
+    assert _escape_cmd(0.0, 2.5, -0.12, 0.6) == (-0.12, 0.0)
+    assert _escape_cmd(1.2, 2.5, -0.12, 0.6) == (-0.12, 0.0)
+    assert _escape_cmd(1.25, 2.5, -0.12, 0.6) == (0.0, 0.6)
+    assert _escape_cmd(2.4, 2.5, -0.12, -0.6) == (0.0, -0.6)
+    # no bumper side known: the whole escape is a straight reverse
+    assert _escape_cmd(2.0, 2.5, -0.12, 0.0) == (-0.12, 0.0)
+    # escape_turn_in_place:=False keeps the arc
+    assert _escape_cmd(0.5, 2.5, -0.12, 0.6, turn_in_place=False) == (-0.12, 0.6)
 
 
 def test_tick_hz_default_is_20():
