@@ -581,22 +581,29 @@ class CoveragePlanner(Node):
         # Cost-based orientation: build the sweep all-horizontal and (if enabled)
         # per-cell long-axis; keep whichever is cheaper. Never worse than the old
         # horizontal plan, and picks vertical where a tall room saves turns.
-        # With the pass lattice, every lattice offset (phase) is tried too:
-        # where the lattice falls against the walls decides how many extra
-        # edge passes the cells need.
-        phases = range(step) if self.row_lattice else (None,)
-        orientations = (False, True) if self.long_axis_sweep else (False,)
-        best = None
-        for vertical_ok in orientations:
-            cell_data = build_cell_data(vertical_ok)
-            for phase in phases:
+        # The choice is made on the per-cell passes, so the pass lattice only
+        # moves passes and never turns a cell's sweep: in a narrow cell between
+        # furniture, cheaper short cross passes cost far more in contacts.
+        cell_data = build_cell_data(False)
+        waypoints = build_sweep(cell_data)
+        mode = 'horizontal'
+        if self.long_axis_sweep:
+            long_data = build_cell_data(True)
+            cand = build_sweep(long_data)
+            if sweep_cost(cand) < sweep_cost(waypoints):
+                waypoints, mode, cell_data = cand, 'long-axis', long_data
+        lattice = ''
+        if self.row_lattice:
+            # every lattice offset (phase): where the lattice falls against the
+            # walls decides how many extra edge passes the cells need
+            best = None
+            for phase in range(step):
                 cand = build_sweep(cell_data, phase)
                 cost = sweep_cost(cand)
                 if best is None or cost < best[0]:
-                    best = (cost, cand, vertical_ok, phase)
-        _, waypoints, vertical_ok, phase = best
-        mode = 'long-axis' if vertical_ok else 'horizontal'
-        lattice = '' if phase is None else f' on the pass lattice (offset {phase})'
+                    best = (cost, cand, phase)
+            waypoints = best[1]
+            lattice = f' on the pass lattice (offset {best[2]})'
         self.get_logger().info(
             f'cell decomposition: {len(cells)} cells; {mode} sweep{lattice}, '
             f'{len(waypoints)} waypoints')
@@ -1201,10 +1208,15 @@ def _pass_lines(n, base, step, phase, open_lo, open_hi):
     An edge with no reachable floor past it (open_lo / open_hi False) also
     gets a pass on it, unless a lattice pass already does; an edge that opens
     onto a neighbouring cell is left to that cell's lattice passes. A cell
-    too thin to hold a lattice line gets one pass through its middle.
+    too thin to hold a lattice line gets one pass: on its edge if exactly one
+    edge faces an obstacle, else through its middle.
     """
     lines = [i for i in range(n) if (base + i - phase) % step == 0]
     if not lines:
+        # a strip thinner than the spacing: on its obstacle-facing edge if it
+        # has exactly one (its other side borders a cell), else its middle
+        if open_lo != open_hi:
+            return [n - 1 if open_lo else 0]
         return [n // 2]
     if lines[0] > 0 and not open_lo:
         lines.insert(0, 0)

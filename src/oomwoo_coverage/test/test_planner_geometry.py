@@ -153,6 +153,14 @@ def test_pass_lines_dont_double_an_edge_already_on_the_lattice():
 
 def test_pass_lines_put_one_pass_through_a_strip_thinner_than_the_lattice():
     assert _pass_lines(5, 1, 8, 0, False, False) == [2]
+    assert _pass_lines(5, 1, 8, 0, True, True) == [2]
+
+
+def test_pass_lines_put_a_thin_strip_pass_on_its_obstacle_edge():
+    # a strip along a wall, under a wider cell: the pass goes along the wall,
+    # not 1-2 cells from the neighbour's lattice pass
+    assert _pass_lines(5, 1, 8, 0, False, True) == [0]
+    assert _pass_lines(5, 1, 8, 0, True, False) == [4]
 
 
 def _plan_ys(free, lattice, res=0.05):
