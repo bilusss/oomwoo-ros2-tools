@@ -46,7 +46,7 @@ from launch.actions import (
 from launch.conditions import IfCondition, UnlessCondition
 from launch.event_handlers import OnProcessExit, OnShutdown
 from launch.launch_description_sources import PythonLaunchDescriptionSource
-from launch.substitutions import Command, LaunchConfiguration
+from launch.substitutions import Command, EnvironmentVariable, LaunchConfiguration
 
 from launch_ros.actions import Node
 from launch_ros.parameter_descriptions import ParameterValue
@@ -102,6 +102,18 @@ def generate_launch_description() -> LaunchDescription:
     set_env = [
         SetEnvironmentVariable('LIBGL_ALWAYS_SOFTWARE', '1', condition=headless),
         SetEnvironmentVariable('GALLIUM_DRIVER', 'llvmpipe', condition=headless),
+        # rmw_fastrtps drops a service response if the server has not
+        # discovered the client's response reader within 100 ms (the Fast DDS
+        # default), and Nav2 Jazzy's lifecycle manager then waits for that
+        # change_state response forever. The profile gives services 3 s
+        # (config/fastdds_service_wait.xml). A profiles file the caller already
+        # set is kept.
+        SetEnvironmentVariable(
+            'FASTRTPS_DEFAULT_PROFILES_FILE',
+            EnvironmentVariable(
+                'FASTRTPS_DEFAULT_PROFILES_FILE',
+                default_value=os.path.join(
+                    pkg_sim, 'config', 'fastdds_service_wait.xml'))),
     ]
 
     def robot_setup(context):
