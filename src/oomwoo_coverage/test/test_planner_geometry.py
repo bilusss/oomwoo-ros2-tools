@@ -18,10 +18,13 @@ from types import SimpleNamespace
 import numpy as np
 
 from oomwoo_coverage.coverage_planner_node import (
+    _approaches_contact,
     _contiguous_runs,
     _decompose_cells,
     _dilate,
     _flood_fill,
+    _grid_points,
+    _min_dist_to_segment,
     _nearest_true,
     _peel_off_zone,
     _pt_in_zones,
@@ -150,7 +153,8 @@ class _FakeNav:
         return self.ready
 
 
-def _reactive_stub(dist, live, ready=True, pose='ok', finished=False, advance=True):
+def _reactive_stub(dist, live, ready=True, pose='ok', finished=False, advance=True,
+                   bumps=()):
     """Build a CoveragePlanner stand-in with just what _tick_reactive touches."""
     from types import MethodType
 
@@ -168,8 +172,12 @@ def _reactive_stub(dist, live, ready=True, pose='ok', finished=False, advance=Tr
         _maybe_wedge_escape=lambda: False,
         _robot_pose=lambda: (0.0, 0.0, 0.0) if pose == 'ok' else None,
         _advance_to_target=lambda: advance,
-        _send_goal_to=sent.append)
+        _send_goal_to=sent.append,
+        bump_pts=np.array(bumps, dtype=float).reshape(-1, 2), bump_clearance=0.20,
+        _bump_left_t=None, _bump_right_t=None, bumper_fresh_sec=0.5,
+        get_logger=lambda: SimpleNamespace(info=lambda *a, **k: None))
     me._stop_pass_cmd = MethodType(CoveragePlanner._stop_pass_cmd, me)
+    me._bumper_fresh = MethodType(CoveragePlanner._bumper_fresh, me)
     return me, MethodType(CoveragePlanner._tick_reactive, me), sent, published
 
 
@@ -254,3 +262,134 @@ def test_tick_hz_rejects_unusable_values():
     for bad in (0, 0.0, -5.0, 0.5, 1e-300, 101.0, 1e6, float('nan'),
                 float('inf'), None, 'x'):
         assert tick_rate_hz(bad) == DEFAULT_TICK_HZ
+
+
+def test_min_dist_to_segment():
+    pts = np.array([[1.0, 0.5], [3.0, 0.0]])
+    assert _min_dist_to_segment(np.zeros((0, 2)), (0, 0), (2, 0)) == float('inf')
+    assert abs(_min_dist_to_segment(pts[:1], (0, 0), (2, 0)) - 0.5) < 1e-9
+    # past the end of the segment: the distance to its end point
+    assert abs(_min_dist_to_segment(pts[1:], (0, 0), (2, 0)) - 1.0) < 1e-9
+    # a zero-length segment is a point
+    assert abs(_min_dist_to_segment(pts, (1, 0), (1, 0)) - 0.5) < 1e-9
+
+
+def test_grid_points_are_the_occupied_cell_centres():
+    info = SimpleNamespace(width=3, height=2, resolution=0.05, origin=SimpleNamespace(
+        position=SimpleNamespace(x=1.0, y=-1.0)))
+    msg = SimpleNamespace(info=info, data=[-1, -1, 100, -1, 0, -1])
+    pts = _grid_points(msg)
+    assert pts.shape == (1, 2)
+    assert np.allclose(pts[0], (1.125, -0.975))
+
+
+def test_pass_into_a_known_contact_goes_to_nav2():
+    # a 0.5 m pass is normally driven straight on /cmd_vel; with a contact on
+    # its line it goes to Nav2, and the live pass command is zeroed first
+    me, tick, sent, published = _reactive_stub(dist=0.5, live=True, bumps=[(0.3, 0.05)])
+    tick()
+    assert len(sent) == 1
+    assert len(published) == 1 and published[0].linear.x == 0.0
+
+
+def test_pass_clear_of_contacts_is_driven():
+    # 0.4 m beside the pass line: farther than bump_clearance, driven as before
+    me, tick, sent, published = _reactive_stub(dist=0.5, live=False, bumps=[(0.3, 0.4)])
+    me.v_cruise, me.rotate_speed, me.k_heading, me.align_tol = 0.3, 1.0, 1.5, 0.3
+    me.no_progress_sec = 10.0
+    me._drive_best_dist = None
+    me._drive_progress_t = None
+    me._elapsed = lambda t: 0.0
+    me.get_clock = lambda: SimpleNamespace(now=lambda: 0)
+    tick()
+    assert sent == []
+    assert len(published) == 1 and published[0].linear.x == 0.3
+
+
+def test_waypoint_near_a_contact_is_skipped():
+    from types import MethodType
+
+    from geometry_msgs.msg import PoseStamped
+    from oomwoo_coverage.coverage_planner_node import CoveragePlanner
+
+    near, far = PoseStamped(), PoseStamped()
+    near.pose.position.x, far.pose.position.x = 0.1, 1.0
+    me = SimpleNamespace(cached_poses=[near, far], bump_pts=np.array([[0.0, 0.0]]),
+                         bump_clearance=0.15, _covered_at=lambda p: False,
+                         _in_wedge_zone=lambda p: False)
+    me._near_bump = MethodType(CoveragePlanner._near_bump, me)
+    skip = MethodType(CoveragePlanner._skip_waypoint, me)
+    assert skip(0) and not skip(1)
+
+
+def test_a_leg_toward_a_contact_approaches_it_one_leaving_it_does_not():
+    contact = np.array([[0.3, 0.05]])
+    assert _approaches_contact(contact, (0.0, 0.0), (0.5, 0.0), 0.2)
+    # starting 0.18 m from a fresh contact and driving away: free to go
+    assert not _approaches_contact(np.array([[0.18, 0.0]]), (0.0, 0.0), (-0.5, 0.0), 0.2)
+    # passing farther than the clearance
+    assert not _approaches_contact(np.array([[0.3, 0.3]]), (0.0, 0.0), (0.5, 0.0), 0.2)
+    assert not _approaches_contact(np.zeros((0, 2)), (0.0, 0.0), (0.5, 0.0), 0.2)
+
+
+def test_handing_a_pass_to_nav2_forgets_its_best_distance():
+    # a pass left mid-way must not make the next leg look stuck
+    me, tick, sent, _ = _reactive_stub(dist=0.5, live=True, bumps=[(0.3, 0.05)])
+    me._drive_best_dist = 0.2
+    tick()
+    assert len(sent) == 1 and me._drive_best_dist is None
+
+
+def test_no_handover_while_a_bumper_is_pressed():
+    # the held-bumper peel-off owns a fresh contact; the pass is driven as before
+    me, tick, sent, published = _reactive_stub(dist=0.5, live=False, bumps=[(0.3, 0.05)])
+    me.v_cruise, me.rotate_speed, me.k_heading, me.align_tol = 0.3, 1.0, 1.5, 0.3
+    me.no_progress_sec = 10.0
+    me._drive_best_dist = None
+    me._drive_progress_t = None
+    me._elapsed = lambda t: 0.0
+    me.get_clock = lambda: SimpleNamespace(now=lambda: 0)
+    me._bump_left_t = 0
+    tick()
+    assert sent == []
+    assert len(published) == 1 and published[0].linear.x == 0.3
+
+
+def _bump_map_stub(frame='map'):
+    from types import MethodType
+
+    from oomwoo_coverage.coverage_planner_node import CoveragePlanner
+
+    info = SimpleNamespace(width=20, height=20, resolution=0.05, origin=SimpleNamespace(
+        position=SimpleNamespace(x=0.0, y=0.0)))
+    explained = np.zeros((20, 20), dtype=bool)
+    explained[:, :4] = True                       # a wall at x < 0.2 m, grown
+    logs = []
+    me = SimpleNamespace(
+        global_frame='map', map_msg=SimpleNamespace(info=info), explained=explained,
+        bump_pts=np.zeros((0, 2)), _bump_raw=np.zeros((0, 2)),
+        get_logger=lambda: SimpleNamespace(info=logs.append))
+    me._unexplained = MethodType(CoveragePlanner._unexplained, me)
+    cb = MethodType(CoveragePlanner._on_bump_map, me)
+    grid = SimpleNamespace(
+        header=SimpleNamespace(frame_id=frame),
+        info=SimpleNamespace(width=20, height=20, resolution=0.05, origin=SimpleNamespace(
+            position=SimpleNamespace(x=0.0, y=0.0))),
+        data=[-1] * 400)
+    grid.data[5 * 20 + 2] = 100                   # (0.125, 0.275): on the wall's margin
+    grid.data[5 * 20 + 12] = 100                  # (0.625, 0.275): in the open
+    return me, cb, grid, logs
+
+
+def test_bump_map_keeps_only_contacts_the_map_does_not_explain():
+    me, cb, grid, logs = _bump_map_stub()
+    cb(grid)
+    assert len(me._bump_raw) == 2
+    assert me.bump_pts.shape == (1, 2) and np.allclose(me.bump_pts[0], (0.625, 0.275))
+    assert logs
+
+
+def test_bump_map_in_another_frame_is_ignored():
+    me, cb, grid, _ = _bump_map_stub(frame='odom')
+    cb(grid)
+    assert len(me.bump_pts) == 0

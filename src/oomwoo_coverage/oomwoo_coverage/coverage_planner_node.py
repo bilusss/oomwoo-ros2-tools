@@ -26,6 +26,8 @@ Interfaces (as actually wired):
   subscribes  keepout_filter_mask nav_msgs/OccupancyGrid (optional, latched)
   subscribes  coverage_ratio    std_msgs/Float32   (EXTERNAL coverage estimate)
   subscribes  covered_grid      nav_msgs/OccupancyGrid  (EXTERNAL covered cells)
+  subscribes  bump_map          nav_msgs/OccupancyGrid  (optional, use_bump_map;
+                                                         bump_map's contacts)
   action clnt navigate_to_pose  nav2_msgs/NavigateToPose (one goal per waypoint)
   publishes   ~/cleaning_active std_msgs/Bool           (latched; False = done)
 
@@ -237,6 +239,31 @@ class CoveragePlanner(Node):
         self.wedge_zones = []        # [(x, y, r), ...] world-frame no-go pockets
         self.escapes_done = 0
 
+        # Tactile obstacles (use_bump_map, off by default): bump_map
+        # (oomwoo_clean) publishes every bumper contact on /bump_map. A contact
+        # within bump_map_margin of the map's obstacles (or unknown space) is
+        # a brush against something the map already has, which this
+        # contact-tolerant robot is meant to do; the others are obstacles the
+        # LiDAR map does not show (a box below the scan plane, the front of a
+        # stand the scan sees through, a toy). A waypoint or gap-fill target
+        # closer than bump_clearance to one is skipped, and a reactive pass
+        # that would take the robot that close to one goes to Nav2 instead,
+        # whose global costmap marks the same contacts when the bump layer is
+        # on. Without this the robot drives into the same spot again on every
+        # later pass, transit or gap-fill that crosses it.
+        self.declare_parameter('use_bump_map', False)
+        # m: a robot centre this close to a contact touches it again (true
+        # radius 0.1745); matches the costmap's keep-out around a contact
+        # (bump_map's 0.10 m disc plus the sim's 0.10 m inflation)
+        self.declare_parameter('bump_clearance', 0.20)
+        self.declare_parameter('bump_map_margin', 0.10)      # m
+        self.use_bump_map = self.get_parameter('use_bump_map').value
+        self.bump_clearance = self.get_parameter('bump_clearance').value
+        self.bump_map_margin = self.get_parameter('bump_map_margin').value
+        self.bump_pts = np.zeros((0, 2))    # contacts the map does not explain
+        self._bump_raw = np.zeros((0, 2))   # all of bump_map's contacts
+        self.explained = None               # map cells near obstacles/unknown
+
         # --- ROS plumbing -------------------------------------------------
         # Coverage % comes from the coverage_meter (ground-truth based), so this
         # node needs no TF listener — which also avoids flooding the graph with
@@ -273,6 +300,9 @@ class CoveragePlanner(Node):
         # which bumper is pressed decides which way to peel off (_escape_angular)
         self.create_subscription(Contacts, 'bumper_left/contact', self._bump_left_cb, 10)
         self.create_subscription(Contacts, 'bumper_right/contact', self._bump_right_cb, 10)
+        if self.use_bump_map:
+            self.create_subscription(
+                OccupancyGrid, 'bump_map', self._on_bump_map, latched_qos())
         self.nav_client = ActionClient(
             self, NavigateToPose, 'navigate_to_pose')
 
@@ -325,6 +355,9 @@ class CoveragePlanner(Node):
             free &= ~self.keepout
 
         self.free_mask = free
+        # a contact in here is a brush against what the map already has
+        self.explained = _dilate(
+            obstacle | unknown, int(round(self.bump_map_margin / info.resolution)))
         self.total_free_cells = int(free.sum())
 
     def _on_ratio(self, msg: Float32) -> None:
@@ -346,17 +379,51 @@ class CoveragePlanner(Node):
         self.covered_grid = np.asarray(msg.data, dtype=np.int8).reshape(
             msg.info.height, msg.info.width)
 
+    def _on_bump_map(self, msg: OccupancyGrid) -> None:
+        # bump_map starts in odom until localization is up, then rebases into
+        # map: only a map-frame grid lines up with the waypoints
+        if msg.header.frame_id != self.global_frame:
+            return
+        raw = _grid_points(msg)
+        pts = self._unexplained(raw)
+        if len(raw) != len(self._bump_raw):
+            self.get_logger().info(
+                f'bump map: {len(raw)} contact cells, {len(pts)} of them away '
+                f"from the map's obstacles")
+        self._bump_raw = raw
+        self.bump_pts = pts
+
+    def _unexplained(self, pts: np.ndarray) -> np.ndarray:
+        """Return the contacts that do not lie next to an obstacle on the map."""
+        if self.explained is None or self.map_msg is None or len(pts) == 0:
+            return pts
+        info = self.map_msg.info
+        res = info.resolution
+        h, w = self.explained.shape
+        cx = np.floor((pts[:, 0] - info.origin.position.x) / res).astype(int)
+        cy = np.floor((pts[:, 1] - info.origin.position.y) / res).astype(int)
+        inside = (cx >= 0) & (cx < w) & (cy >= 0) & (cy < h)
+        keep = np.ones(len(pts), dtype=bool)
+        keep[inside] = ~self.explained[cy[inside], cx[inside]]
+        return pts[keep]
+
+    def _near_bump(self, x: float, y: float) -> bool:
+        """Return True when (x, y) is closer than bump_clearance to a contact."""
+        return _min_dist_to_segment(self.bump_pts, (x, y), (x, y)) < self.bump_clearance
+
     def _in_wedge_zone(self, pose) -> bool:
         """Return True when a waypoint falls inside a recorded wedge pocket."""
         return _pt_in_zones(pose.pose.position.x, pose.pose.position.y,
                             self.wedge_zones)
 
     def _skip_waypoint(self, idx) -> bool:
-        """Skip a waypoint that's already clean or inside a no-go pocket."""
+        """Skip a waypoint that's already clean, in a no-go pocket or at a contact."""
         pose = self.cached_poses[idx]
         if self._covered_at(pose):
             return True
         if self._in_wedge_zone(pose):
+            return True
+        if self._near_bump(pose.pose.position.x, pose.pose.position.y):
             return True
         return False
 
@@ -719,8 +786,8 @@ class CoveragePlanner(Node):
         for (cx, cy) in order:
             wx = info.origin.position.x + (cx + 0.5) * res
             wy = info.origin.position.y + (cy + 0.5) * res
-            # never re-target a known wedge pocket in gap-fill either
-            if _pt_in_zones(wx, wy, self.wedge_zones):
+            # never re-target a known wedge pocket or contact in gap-fill either
+            if _pt_in_zones(wx, wy, self.wedge_zones) or self._near_bump(wx, wy):
                 continue
             p = PoseStamped()
             p.header.frame_id = self.global_frame
@@ -1036,11 +1103,26 @@ class CoveragePlanner(Node):
         rx, ry, ryaw = pose
         dx, dy = tx - rx, ty - ry
         dist = (dx * dx + dy * dy) ** 0.5
-        # long inter-cell hop: route via Nav2 (avoid plowing through furniture)
-        if dist > self.min_transit_len:
+        # long inter-cell hop: route via Nav2 (avoid plowing through furniture);
+        # so is a pass that would run into a known contact (Nav2 goes around)
+        # Not while a bumper is pressed: the held-bumper peel-off handles the
+        # contact itself, and a goal sent now would be cancelled by it.
+        blocked = (dist > self.reach_tol
+                   and not (self._bumper_fresh(self._bump_left_t)
+                            or self._bumper_fresh(self._bump_right_t))
+                   and _approaches_contact(self.bump_pts, (rx, ry), (tx, ty),
+                                           self.bump_clearance))
+        if blocked and dist <= self.min_transit_len:
+            self.get_logger().info(
+                f'waypoint {self.wp_index}: the pass runs into a known contact; '
+                f'via Nav2', throttle_duration_sec=1.0)
+        if dist > self.min_transit_len or blocked:
             # /cmd_vel is handed to Nav2 (or nobody while the server is not
             # ready): the last pass command must not keep driving meanwhile
             self._stop_pass_cmd()
+            # the leg after this goal is measured afresh: a best distance kept
+            # from a pass left mid-way would call it stuck
+            self._drive_best_dist = None
             if self.nav_client.server_is_ready():
                 self._send_goal_to(target)
             return
@@ -1138,6 +1220,45 @@ def _peel_off_zone(robot_xy, target_xy):
     if target_xy is not None:
         return (float(target_xy[0]), float(target_xy[1]))
     return None
+
+
+def _grid_points(msg) -> np.ndarray:
+    """Return the (x, y) centres of an unrotated OccupancyGrid's occupied cells."""
+    info = msg.info
+    data = np.asarray(msg.data, dtype=np.int16).reshape(info.height, info.width)
+    iy, ix = np.nonzero(data >= 100)
+    res = info.resolution
+    return np.stack([info.origin.position.x + (ix + 0.5) * res,
+                     info.origin.position.y + (iy + 0.5) * res], axis=1)
+
+
+def _min_dist_to_segment(pts: np.ndarray, a, b) -> float:
+    """Return the smallest distance from the (N, 2) points to segment a-b (inf if none)."""
+    if len(pts) == 0:
+        return float('inf')
+    dx, dy = b[0] - a[0], b[1] - a[1]
+    px, py = pts[:, 0] - a[0], pts[:, 1] - a[1]
+    seg2 = dx * dx + dy * dy
+    t = np.clip((px * dx + py * dy) / seg2, 0.0, 1.0) if seg2 > 0 else 0.0
+    return float(np.min(np.hypot(px - t * dx, py - t * dy)))
+
+
+def _approaches_contact(pts: np.ndarray, a, b, clearance: float) -> bool:
+    """
+    Return True if driving a->b takes the robot closer than clearance to a contact.
+
+    Only a contact the leg comes nearer to than the robot is now counts, so a
+    leg that starts next to a contact and leaves it is free to go.
+    """
+    if len(pts) == 0:
+        return False
+    dx, dy = b[0] - a[0], b[1] - a[1]
+    px, py = pts[:, 0] - a[0], pts[:, 1] - a[1]
+    seg2 = dx * dx + dy * dy
+    t = np.clip((px * dx + py * dy) / seg2, 0.0, 1.0) if seg2 > 0 else 0.0
+    near = np.hypot(px - t * dx, py - t * dy)
+    now = np.hypot(px, py)
+    return bool(np.any((near < clearance) & (near < now - 0.02)))
 
 
 def _pt_in_zones(x: float, y: float, zones) -> bool:
