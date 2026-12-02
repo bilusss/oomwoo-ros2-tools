@@ -76,6 +76,12 @@ def generate_launch_description() -> LaunchDescription:
         # reactive-executor tuning (only used when executor:=reactive)
         DeclareLaunchArgument('v_cruise', default_value='0.35'),
         DeclareLaunchArgument('min_transit_len', default_value='0.7'),
+        # tactile:=true: bump_map records every bumper contact, both Nav2
+        # costmaps mark them and the planner keeps its waypoints and reactive
+        # passes clear of them (tactile:=false, the default, is the old run)
+        DeclareLaunchArgument('tactile', default_value='false'),
+        # tactile_map:=<file>: keep the contacts across runs (bump_map map_file)
+        DeclareLaunchArgument('tactile_map', default_value=''),
     ]
     robot_radius = ParameterValue(
         LaunchConfiguration('robot_radius'), value_type=float)
@@ -97,6 +103,8 @@ def generate_launch_description() -> LaunchDescription:
             'yaw': LaunchConfiguration('yaw'),
             'robot_model': LaunchConfiguration('robot_model'),
             'gui': LaunchConfiguration('gui'),
+            'tactile': LaunchConfiguration('tactile'),
+            'tactile_map': LaunchConfiguration('tactile_map'),
         }.items())
 
     coverage_meter = Node(
@@ -128,10 +136,13 @@ def generate_launch_description() -> LaunchDescription:
                          LaunchConfiguration('v_cruise'), value_type=float),
                      'min_transit_len': ParameterValue(
                          LaunchConfiguration('min_transit_len'), value_type=float),
+                     'use_bump_map': ParameterValue(
+                         LaunchConfiguration('tactile'), value_type=bool),
                      'use_sim_time': True}],
         remappings=[('map', '/map'),
                     ('coverage_ratio', '/coverage_meter/ratio'),
                     ('covered_grid', '/coverage_meter/covered_grid'),
+                    ('bump_map', '/bump_map'),
                     ('navigate_to_pose', '/navigate_to_pose')])
 
     # No fixed timers: the meter self-gates on /map + /ground_truth, and the

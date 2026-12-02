@@ -31,6 +31,8 @@ the application nodes also self-gate on their inputs.
 """
 
 import os
+import shutil
+import tempfile
 
 from ament_index_python.packages import get_package_share_directory
 
@@ -80,6 +82,13 @@ def generate_launch_description() -> LaunchDescription:
         DeclareLaunchArgument('nav2_params_file', default_value=nav2_params_default),
         # Disabled by default: no virtual wall without an explicit mask path.
         DeclareLaunchArgument('keepout_mask', default_value=''),
+        # tactile:=true starts bump_map (oomwoo_clean) and adds its contacts to
+        # both Nav2 costmaps (oomwoo_sim_support/tactile_config.py): what the
+        # bumpers found is an obstacle from then on. Off by default.
+        DeclareLaunchArgument('tactile', default_value='false'),
+        # with tactile:=true, a file to keep the contacts in across runs
+        # (bump_map map_file): the next run of the same map starts with them
+        DeclareLaunchArgument('tactile_map', default_value=''),
         # coverage needs the Nav2 nav servers; relocalization does not (it only
         # spins in place under AMCL), so it can bring up a much lighter stack.
         DeclareLaunchArgument('with_nav', default_value='true'),
@@ -122,8 +131,6 @@ def generate_launch_description() -> LaunchDescription:
         keepout_path = context.perform_substitution(
             LaunchConfiguration('keepout_mask')).strip()
         if keepout_path:
-            import shutil
-            import tempfile
             from oomwoo_sim_support.keepout_config import (
                 build_keepout_overlay, INFO_TOPIC, MASK_TOPIC)
             if not os.path.isabs(keepout_path):
@@ -167,6 +174,36 @@ def generate_launch_description() -> LaunchDescription:
                 return []
             keepout_actions.append(RegisterEventHandler(OnShutdown(
                 on_shutdown=[OpaqueFunction(function=cleanup_keepout)])))
+        # default= here too: a context built without the argument (the keepout
+        # launch-graph test) reads it as off
+        tactile = context.perform_substitution(LaunchConfiguration(
+            'tactile', default='false')).strip().lower() in ('true', '1')
+        if tactile:
+            from oomwoo_sim_support.tactile_config import build_tactile_overlay
+            # on top of the keepout overlay when there is one
+            params_src = (str(overlay) if keepout_path
+                          else context.perform_substitution(nav2_params))
+            tscratch = tempfile.mkdtemp(prefix='oomwoo_tactile_')
+            try:
+                toverlay = build_tactile_overlay(params_src, output_dir=tscratch)
+            except Exception:
+                shutil.rmtree(tscratch, ignore_errors=True)
+                raise
+            keepout_actions.append(SetLaunchConfiguration(
+                'nav2_params_file', str(toverlay)))
+            keepout_actions.append(Node(
+                package='oomwoo_clean', executable='bump_map', name='bump_map',
+                output='screen', parameters=[{
+                    'use_sim_time': True, 'publish_points': True,
+                    # brushes against what the map has are not new obstacles
+                    'points_map_margin': 0.10,
+                    'map_file': LaunchConfiguration('tactile_map', default='')}]))
+
+            def cleanup_tactile(context):
+                shutil.rmtree(tscratch, ignore_errors=True)
+                return []
+            keepout_actions.append(RegisterEventHandler(OnShutdown(
+                on_shutdown=[OpaqueFunction(function=cleanup_tactile)])))
         xacro_file = os.path.join(pkg_robot, 'urdf', 'robot.urdf.xacro')
         bridge_sim = os.path.join(pkg_robot, 'config', 'gz_bridge.yaml')
 
