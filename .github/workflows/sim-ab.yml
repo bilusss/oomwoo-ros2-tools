@@ -26,11 +26,14 @@ jobs:
           inc = []
           for arm in e['arms']:
               for c in e['cases']:
+                  seq = int(c.get('seq', 0))      # > 0: each job runs seq runs in a row
                   for k in range(1, c['runs'] + 1):
                       inc.append({'inst': arm['inst'], 'ref': arm['ref'],
                                   'args': (arm.get('args', '') + ' ' + c.get('args', '')).strip(),
                                   'label': c['label'], 'world': c['world'],
-                                  'executor': c['executor'], 'run': k})
+                                  'executor': c['executor'], 'seq': seq,
+                                  'tag': f'seq{k}' if seq else f'run{k}',
+                                  'script': 'gh_exp_seq.sh' if seq else 'gh_exp_run.sh'})
           print('matrix=' + json.dumps({'include': inc}))
           print('name=' + e['name'])
           print('kit=' + e.get('kit_ref', 'm11'))
@@ -39,7 +42,7 @@ jobs:
   run:
     needs: plan
     runs-on: ubuntu-24.04
-    timeout-minutes: 120
+    timeout-minutes: 300
     strategy:
       fail-fast: false
       max-parallel: 20
@@ -48,6 +51,7 @@ jobs:
       WORLD: ${{ matrix.world }}
       EXECUTOR: ${{ matrix.executor }}
       ARGS: ${{ matrix.args }}
+      SEQ: ${{ matrix.seq }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -67,10 +71,10 @@ jobs:
           mkdir -p out
           echo "arm $(git -C arm rev-parse HEAD) kit $(git -C kit rev-parse HEAD)" > out/refs
           docker run --rm --shm-size=2g -v "$PWD/arm":/arm:ro -v "$PWD/kit":/kit:ro -v "$PWD/out":/out \
-            -e WORLD -e EXECUTOR -e ARGS makerspet/oomwoo:jazzy-dev bash /kit/tools/gh_exp_run.sh
+            -e WORLD -e EXECUTOR -e ARGS -e SEQ makerspet/oomwoo:jazzy-dev bash /kit/tools/${{ matrix.script }}
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: ${{ needs.plan.outputs.name }}-${{ matrix.inst }}-${{ matrix.label }}-run${{ matrix.run }}
+          name: ${{ needs.plan.outputs.name }}-${{ matrix.inst }}-${{ matrix.label }}-${{ matrix.tag }}
           path: out/
           retention-days: 14

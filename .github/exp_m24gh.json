@@ -1,0 +1,11 @@
+{
+  "name": "m24gh",
+  "kit_ref": "m11",
+  "arms": [
+    {"inst": "1", "ref": "tactile-obstacle-layer", "args": "tactile:=true tactile_map:=/out/tactile.json"},
+    {"inst": "2", "ref": "tactile-obstacle-layer", "args": "tactile:=true"}
+  ],
+  "cases": [
+    {"label": "tl_reactive", "world": "test_room_low", "executor": "reactive", "runs": 4, "seq": 5}
+  ]
+}
