@@ -1,0 +1,72 @@
+name: sim-regression
+
+# Headless Gazebo + Nav2 coverage regression on this checkout's packages, built
+# over the makerspet/oomwoo:jazzy-dev image (deploy/ci_sim_regression.sh). It
+# drives the same wrappers the README documents (deploy/run_coverage_*.sh) and
+# gates on their exit code: coverage >= 90 % and efficiency >= 80 % on
+# test_room. One run takes about 20-30 min, so it runs on demand, weekly, and
+# on pull requests labelled `sim`.
+on:
+  workflow_dispatch:
+    inputs:
+      world:
+        description: 'test_room or living_room'
+        default: test_room
+      executor:
+        description: 'nav2 or reactive'
+        default: nav2
+      extra_args:
+        description: 'extra launch arguments, e.g. tactile:=true'
+        default: ''
+  pull_request:
+    types: [labeled, synchronize]
+  schedule:
+    - cron: '17 3 * * 1'
+
+jobs:
+  coverage:
+    if: github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'sim')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    env:
+      SIM_WORLD: ${{ inputs.world || 'test_room' }}
+      EXECUTOR: ${{ inputs.executor || 'nav2' }}
+      EXTRA_ARGS: ${{ inputs.extra_args || '' }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Free disk space for the 10 GB dev image
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          df -h /
+      - name: Pull makerspet/oomwoo:jazzy-dev
+        run: docker pull -q makerspet/oomwoo:jazzy-dev
+      - name: Build this checkout and run the coverage regression
+        run: |
+          mkdir -p out
+          docker run --rm --shm-size=2g -v "$PWD":/src:ro -v "$PWD/out":/out \
+            -e SIM_WORLD -e EXECUTOR -e EXTRA_ARGS \
+            makerspet/oomwoo:jazzy-dev bash /src/deploy/ci_sim_regression.sh
+      - name: Summary
+        if: always()
+        run: |
+          python3 - <<'PY' >> "$GITHUB_STEP_SUMMARY"
+          import json, os
+          print(f"### coverage regression: {os.environ['SIM_WORLD']}, executor {os.environ['EXECUTOR']}"
+                f" {os.environ.get('EXTRA_ARGS', '')}")
+          try:
+              r = json.load(open('out/report.json'))
+          except (OSError, ValueError):
+              print('no report (the stack did not come up or the build failed); see the artifact logs')
+          else:
+              keys = ('pass', 'coverage', 'efficiency_at_target', 'efficiency_final', 'time_to_target_s',
+                      'end_reason', 'measurement_valid')
+              print('| ' + ' | '.join(keys) + ' |')
+              print('|' + '---|' * len(keys))
+              print('| ' + ' | '.join(str(r.get(k)) for k in keys) + ' |')
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: coverage-${{ env.SIM_WORLD }}-${{ env.EXECUTOR }}
+          path: out/
+          retention-days: 14
