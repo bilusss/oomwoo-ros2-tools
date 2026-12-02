@@ -543,27 +543,61 @@ class CoveragePlanner(Node):
                 flip = not flip
             return pts
 
-        def build_sweep(cell_data, phase=None):
-            """Chain cells nearest-corner-first into one serpentine list."""
-            wps = []
-            cur = (ox + (seed[1] + 0.5) * res, oy + (seed[0] + 0.5) * res)
+        def nearest_corner(cds, cur):
+            """Return (index, major_last, minor_last) of the corner nearest cur."""
+            best = None
+            for ci, cd in enumerate(cds):
+                for (r, c, maj_last, min_last) in cd['corners']:
+                    dx = ox + (c + 0.5) * res - cur[0]
+                    dy = oy + (r + 0.5) * res - cur[1]
+                    d = dx * dx + dy * dy
+                    if best is None or d < best[0]:
+                        best = (d, ci, maj_last, min_last)
+            return best[1:]
+
+        start = (ox + (seed[1] + 0.5) * res, oy + (seed[0] + 0.5) * res)
+
+        def chain_cells(cell_data):
+            """Chain cells nearest-corner-first: [(cell, per-cell waypoints)]."""
+            order = []
+            cur = start
             remaining = list(cell_data)
             while remaining:
                 # nearest cell by best entry corner from where the sweep now is
-                best = None
-                for ci, cd in enumerate(remaining):
-                    for (r, c, maj_last, min_last) in cd['corners']:
-                        dx = ox + (c + 0.5) * res - cur[0]
-                        dy = oy + (r + 0.5) * res - cur[1]
-                        d = dx * dx + dy * dy
-                        if best is None or d < best[0]:
-                            best = (d, ci, maj_last, min_last)
-                _, ci, maj_last, min_last = best
+                ci, maj_last, min_last = nearest_corner(remaining, cur)
                 cd = remaining.pop(ci)
-                pts = cell_waypoints(cd, maj_last, min_last, phase)
+                pts = cell_waypoints(cd, maj_last, min_last)
+                order.append((cd, pts))
                 if pts:
-                    wps.extend(pts)
                     cur = pts[-1]
+            return order
+
+        def build_sweep(cell_data):
+            """Chain cells nearest-corner-first into one serpentine list."""
+            return [p for _, pts in chain_cells(cell_data) for p in pts]
+
+        def lattice_sweep(order, phase):
+            """
+            Re-lay the passes of a chained sweep on the lattice at `phase`.
+
+            The cells keep their order, and a cell the per-cell sweep leaves
+            out (a sliver whose passes all fall short of min_segment_len)
+            stays out; each is entered at its corner nearest the previous
+            cell's last lattice pass. A new cell order, or a newly swept
+            sliver, sends the robot along routes the per-cell plan never used,
+            and in a furnished room those ran into furniture the LiDAR does
+            not see (M21, living_room: a lamp base, a seated visitor's feet).
+            """
+            wps = []
+            cur = start
+            for cd, pts in order:
+                if not pts:
+                    continue
+                _, maj_last, min_last = nearest_corner([cd], cur)
+                lat = cell_waypoints(cd, maj_last, min_last, phase)
+                if lat:
+                    wps.extend(lat)
+                    cur = lat[-1]
             return wps
 
         def sweep_cost(wps):
@@ -596,9 +630,10 @@ class CoveragePlanner(Node):
         if self.row_lattice:
             # every lattice offset (phase): where the lattice falls against the
             # walls decides how many extra edge passes the cells need
+            order = chain_cells(cell_data)
             best = None
             for phase in range(step):
-                cand = build_sweep(cell_data, phase)
+                cand = lattice_sweep(order, phase)
                 cost = sweep_cost(cand)
                 if best is None or cost < best[0]:
                     best = (cost, cand, phase)

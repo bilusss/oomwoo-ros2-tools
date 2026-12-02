@@ -191,11 +191,69 @@ def test_cells_around_an_obstacle_share_one_pass_lattice():
     assert min(b - a for a, b in zip(old, old[1:])) < 0.1
     ys, n = _plan_ys(free, lattice=True)
     gaps = [round(b - a, 3) for a, b in zip(ys, ys[1:])]
-    # one swath apart, except the pass along the far wall
-    assert gaps[:-1] == [0.4] * (len(gaps) - 1) and gaps[-1] <= 0.4
+    # one swath apart, except one pass along a wall
+    assert gaps[1:-1] == [0.4] * (len(gaps) - 2)
+    assert max(gaps[0], gaps[-1]) == 0.4 and min(gaps[0], gaps[-1]) <= 0.4
     # the first and last passes run along the walls (rows 1 and 38)
     assert ys[0] == 0.075 and ys[-1] == 1.925
     assert n < n_old
+
+
+def _plan_xy(free, lattice, long_axis, res=0.05):
+    """Plan with the real planner from the first free cell; return (x, y) waypoints."""
+    from oomwoo_coverage.coverage_planner_node import CoveragePlanner
+    logs = []
+    info = SimpleNamespace(
+        resolution=res, width=free.shape[1], height=free.shape[0],
+        origin=SimpleNamespace(position=SimpleNamespace(x=0.0, y=0.0)))
+    ys, xs = np.nonzero(free)
+    stub = SimpleNamespace(
+        map_msg=SimpleNamespace(info=info), free_mask=free,
+        robot_xy=((xs[0] + 0.5) * res, (ys[0] + 0.5) * res),
+        cleaning_radius=0.2, row_overlap=0.0, min_segment_len=0.2,
+        row_substep_m=0.4, long_axis_sweep=long_axis, row_lattice=lattice,
+        global_frame='map',
+        get_logger=lambda: SimpleNamespace(info=logs.append, warn=logs.append))
+    poses = CoveragePlanner._plan_waypoints(stub)
+    return [(p.pose.position.x, p.pose.position.y) for p in poses], stub.reachable_mask
+
+
+def _cell_order(wps, reachable, res=0.05, step=8):
+    """Return the planner's cells (same sliver filter) in the order the plan first enters them."""
+    cells = [c for c in _decompose_cells(reachable)
+             if max(len(c), max(b - a + 1 for _, a, b in c)) > step]
+    label = -np.ones(reachable.shape, dtype=int)
+    for i, cell in enumerate(cells):
+        for r, a, b in cell:
+            label[r, a:b + 1] = i
+    order = []
+    for x, y in wps:
+        k = int(label[int(y / res), int(x / res)])
+        if k not in order:
+            order.append(k)
+    return order
+
+
+def test_pass_lattice_keeps_the_per_cell_plans_cells_and_their_order():
+    # the lattice only moves passes: it sweeps the cells the per-cell plan
+    # sweeps, in that order. Chained on its own (the first lattice version) it
+    # picked another order and other transits, and in living_room those ran
+    # into furniture the LiDAR does not see
+    for seed in range(12):
+        rng = np.random.default_rng(seed)
+        free = np.zeros((48, 48), dtype=bool)
+        free[1:47, 1:47] = True
+        for _ in range(int(rng.integers(3, 8))):
+            h, w = rng.integers(2, 12, size=2)
+            r, c = int(rng.integers(3, 44 - h)), int(rng.integers(3, 44 - w))
+            free[r:r + h, c:c + w] = False
+        for long_axis in (False, True):
+            old, reachable = _plan_xy(free, lattice=False, long_axis=long_axis)
+            new, _ = _plan_xy(free, lattice=True, long_axis=long_axis)
+            old_order = _cell_order(old, reachable)
+            new_order = _cell_order(new, reachable)
+            assert set(new_order) <= set(old_order), seed
+            assert new_order == [k for k in old_order if k in new_order], seed
 
 
 def test_nearest_true_prefers_close_cells():
