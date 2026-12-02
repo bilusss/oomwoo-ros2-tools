@@ -76,6 +76,9 @@ def generate_launch_description() -> LaunchDescription:
         # reactive-executor tuning (only used when executor:=reactive)
         DeclareLaunchArgument('v_cruise', default_value='0.35'),
         DeclareLaunchArgument('min_transit_len', default_value='0.7'),
+        # pass overlap as a fraction of the swath (see the planner below; 0.0
+        # is what this gate has always run, the planner's own default is 0.10)
+        DeclareLaunchArgument('row_overlap', default_value='0.0'),
     ]
     robot_radius = ParameterValue(
         LaunchConfiguration('robot_radius'), value_type=float)
@@ -116,7 +119,9 @@ def generate_launch_description() -> LaunchDescription:
     coverage_planner = Node(
         package='oomwoo_coverage', executable='coverage_planner', output='screen',
         parameters=[{'cleaning_radius': cleaning_radius, 'robot_radius': robot_radius,
-                     'coverage_target': coverage_target, 'row_overlap': 0.0, 'max_retries': 1,
+                     'coverage_target': coverage_target, 'max_retries': 1,
+                     'row_overlap': ParameterValue(
+                         LaunchConfiguration('row_overlap'), value_type=float),
                      'contact_aware_escape': ParameterValue(
                          LaunchConfiguration('contact_aware'), value_type=bool),
                      'row_substep_m': ParameterValue(
