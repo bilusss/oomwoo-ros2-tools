@@ -1,0 +1,14 @@
+{
+  "name": "m22gh",
+  "kit_ref": "m11",
+  "arms": [
+    {"inst": "1", "ref": "coverage-row-lattice", "args": "row_overlap:=0.1"},
+    {"inst": "2", "ref": "7ca8ef54599569b4abfc4f7fa67e8d0f2e89e051", "args": ""}
+  ],
+  "cases": [
+    {"label": "lr_reactive", "world": "living_room", "executor": "reactive", "runs": 12},
+    {"label": "lr_nav2", "world": "living_room", "executor": "nav2", "runs": 8},
+    {"label": "tr_reactive", "world": "test_room", "executor": "reactive", "runs": 4},
+    {"label": "tr_nav2", "world": "test_room", "executor": "nav2", "runs": 4}
+  ]
+}
