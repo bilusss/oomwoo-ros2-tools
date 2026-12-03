@@ -199,6 +199,8 @@ def generate_launch_description() -> LaunchDescription:
                     # where the bumper is, and forget what the robot drove
                     # through (a pushed shoe, a misplaced estimate)
                     'place_along': 'heading', 'clear_radius': 0.06,
+                    # the robot's diameter: no gap it could use between two
+                    'costmap_join_distance': 0.35,
                     'map_file': LaunchConfiguration('tactile_map', default='')}]))
 
             def cleanup_tactile(context):

@@ -49,7 +49,10 @@ bump gives left/right/both -- not an exact angle. On each fresh bump this node:
     around what the bumpers found, and a forgotten contact leaves the costmap
     too. A contact is explained (a brush against something /map has) when an
     occupied or unknown /map cell lies within map_explain_tolerance of the
-    bumper half that fired, at bumper_radius from the robot centre;
+    bumper half that fired, at bumper_radius from the robot centre. With
+    costmap_join_distance > 0, two such contacts that close are joined by a
+    line: the robot cannot pass between them, and two touches of one face of
+    a box are that face;
   * with map_file set, keeps the contacts across runs: it loads them once it
     maps in target_frame and saves them after every change there, so the
     next cleaning of the same map starts knowing what the last one touched.
@@ -175,6 +178,27 @@ def disc_cells(cells, min_hits, radius):
     return sorted(out)
 
 
+def joined_cells(cells, max_cells):
+    """
+    Return the cells plus every cell on the segment between two cells at most max_cells apart.
+
+    Two contacts closer than the robot is wide leave no gap it could use, and
+    two touches of one face of a box are that face: joining them covers it.
+    """
+    out = set(cells)
+    pts = sorted(set(cells))
+    lim = max_cells * max_cells
+    for i, (x0, y0) in enumerate(pts):
+        for x1, y1 in pts[i + 1:]:
+            d2 = (x1 - x0) ** 2 + (y1 - y0) ** 2
+            if d2 > lim or d2 <= 2:
+                continue
+            n = int(math.ceil(2.0 * math.sqrt(d2)))
+            for k in range(1, n):
+                out.add((int(round(x0 + (x1 - x0) * k / n)), int(round(y0 + (y1 - y0) * k / n))))
+    return out
+
+
 def costmap_data(cells, info, radius):
     """
     Return OccupancyGrid data for the map info: 100 within radius cells of a cell, else -1.
@@ -286,6 +310,9 @@ class BumpMap(Node):
         # from the robot centre (0 = every contact counts)
         self.costmap_on = self.declare_parameter('publish_costmap', False).value
         self.disc_r = self.declare_parameter('costmap_disc_radius', 0.10).value
+        # join two contacts at most this far apart (m; 0 = never): the robot
+        # cannot pass between them anyway (its diameter is 0.35 m)
+        self.join_d = self.declare_parameter('costmap_join_distance', 0.0).value
         self.explain_tol = self.declare_parameter('map_explain_tolerance', 0.05).value
         self.bumper_r = self.declare_parameter('bumper_radius', 0.175).value
         self.static_map = None
@@ -368,6 +395,9 @@ class BumpMap(Node):
                 self.place_along = p.value
             elif p.name == 'costmap_disc_radius':
                 self.disc_r = p.value
+                self._costmap_dirty = True
+            elif p.name == 'costmap_join_distance':
+                self.join_d = p.value
                 self._costmap_dirty = True
             elif p.name == 'map_explain_tolerance':
                 self.explain_tol = p.value
@@ -613,17 +643,20 @@ class BumpMap(Node):
                 key = (int(math.floor((x - ox) / res)), int(math.floor((y - oy) / res)))
                 cells[key] = cells.get(key, 0) + 1
         kept = [k for k, n in cells.items() if n >= self.min_hits]
+        n_contact_cells = len(kept)
         grid = OccupancyGrid()
         grid.header.frame_id = m.header.frame_id
         grid.header.stamp = self.get_clock().now().to_msg()
         grid.info = info
+        if self.join_d > 0.0:
+            kept = joined_cells(kept, self.join_d / res)
         grid.data = costmap_data(kept, info, max(0, int(round(self.disc_r / res))))
         self.costmap_pub.publish(grid)
-        if len(kept) != self._unexplained_n:
-            self._unexplained_n = len(kept)
+        if n_contact_cells != self._unexplained_n:
+            self._unexplained_n = n_contact_cells
             self.get_logger().info(
                 'bump_map: %d contacts; %d map cells of them not explained by the map'
-                % (len(self.pts), len(kept)))
+                % (len(self.pts), n_contact_cells))
 
     def _publish_event(self, now, cx, cy, rx, ry, ax, ay, heading, side) -> None:
         ev = BumpEvent()

@@ -158,7 +158,7 @@ def test_the_costmap_has_only_the_contacts_the_map_does_not_explain():
     published = []
     me, logs = _node_stub(
         costmap_pub=SimpleNamespace(publish=published.append), static_map=m, frame='map',
-        explain_tol=0.05, bumper_r=0.175, min_hits=1, disc_r=0.10, _unexplained_n=None,
+        explain_tol=0.05, bumper_r=0.175, min_hits=1, disc_r=0.10, join_d=0.0, _unexplained_n=None,
         get_clock=lambda: SimpleNamespace(now=lambda: SimpleNamespace(to_msg=TimeMsg)))
     me.pts = [
         (1.0, 1.48, 'both', 1.0, 1.30, math.pi / 2),     # head on into the mapped wall
@@ -175,3 +175,15 @@ def test_the_costmap_has_only_the_contacts_the_map_does_not_explain():
     me.frame = 'odom'
     MethodType(BumpMap._publish_costmap, me)()
     assert set(published[1].data) == {-1}
+
+
+def test_contacts_closer_than_the_robot_is_wide_are_joined():
+    from oomwoo_clean.bump_map_node import joined_cells
+    # 6 cells (0.30 m) apart: joined along the line; 8 cells (0.40 m): not
+    near = joined_cells([(0, 0), (6, 0)], 7.0)
+    assert near == {(i, 0) for i in range(7)}
+    assert joined_cells([(0, 0), (8, 0)], 7.0) == {(0, 0), (8, 0)}
+    # a diagonal: the cells between are filled without gaps
+    diag = joined_cells([(0, 0), (4, 3)], 7.0)
+    assert (0, 0) in diag and (4, 3) in diag and len(diag) >= 5
+    assert all(abs(x * 3 - y * 4) <= 4 for x, y in diag)
