@@ -276,3 +276,7 @@ def test_the_escape_budget_counts_per_window_and_refills():
     assert left() and len(me._escape_times) == 1
     me.escape_window_sec = 0.0              # the whole run, as before: 2 of 2 used
     assert not left()
+    count = MethodType(CoveragePlanner._escape_count, me)
+    assert count() == 'escape 2/2'
+    me.escape_window_sec = 600.0
+    assert count() == 'escape 2; 1/2 in the last 600 s'

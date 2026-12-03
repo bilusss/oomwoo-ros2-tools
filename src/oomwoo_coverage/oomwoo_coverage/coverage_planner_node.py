@@ -910,7 +910,7 @@ class CoveragePlanner(Node):
             self.get_logger().warn(
                 f'bumper held near waypoint {self.wp_index}: peel off '
                 f'(turn {self._escape_az:+.1f}) {self.escape_sec}s '
-                f'(escape {self.escapes_done}/{self.max_escapes})')
+                f'({self._escape_count()})')
             self.escape_until = self.get_clock().now() \
                 + rclpy.duration.Duration(seconds=self.escape_sec)
             return
@@ -1000,7 +1000,7 @@ class CoveragePlanner(Node):
             self.get_logger().warn(
                 f'wedged near waypoint {self.wp_index}: no-go pocket '
                 f'recorded, {how} {self.escape_sec}s '
-                f'(escape {self.escapes_done}/{self.max_escapes})')
+                f'({self._escape_count()})')
             self.escape_until = self.get_clock().now() \
                 + rclpy.duration.Duration(seconds=self.escape_sec)
         elif self.escape_window_sec > 0.0:
@@ -1014,6 +1014,13 @@ class CoveragePlanner(Node):
                 '(no more reverses this run)')
             self.next_send = self.get_clock().now()
         return True
+
+    def _escape_count(self) -> str:
+        """Return the escape count for the log: of the run, or of the window."""
+        if self.escape_window_sec <= 0.0:
+            return f'escape {self.escapes_done}/{self.max_escapes}'
+        return (f'escape {self.escapes_done}; {len(self._escape_times)}/{self.max_escapes} '
+                f'in the last {self.escape_window_sec:.0f} s')
 
     def _escape_budget_left(self) -> bool:
         """Return True while an escape may fire: under max_escapes in the window (or the run)."""
