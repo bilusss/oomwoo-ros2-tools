@@ -1,0 +1,31 @@
+{
+  "name": "tac2s",
+  "kit_ref": "m11",
+  "arms": [
+    {
+      "inst": "1",
+      "ref": "fb1ae0fb9ad1d57bf0a39d52971c8704eb572969",
+      "args": "tactile:=true"
+    }
+  ],
+  "cases": [
+    {
+      "label": "ad41feb2e_r",
+      "world": "sd:sd_d41feb2e",
+      "executor": "reactive",
+      "runs": 1
+    },
+    {
+      "label": "tl_reactive",
+      "world": "test_room_low",
+      "executor": "reactive",
+      "runs": 1
+    },
+    {
+      "label": "tl_nav2",
+      "world": "test_room_low",
+      "executor": "nav2",
+      "runs": 1
+    }
+  ]
+}
