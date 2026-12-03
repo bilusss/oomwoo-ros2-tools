@@ -82,6 +82,8 @@ def generate_launch_description() -> LaunchDescription:
         DeclareLaunchArgument('tactile', default_value='false'),
         # tactile_map:=<file>: keep the contacts across runs (bump_map map_file)
         DeclareLaunchArgument('tactile_map', default_value=''),
+        # the planner's per-run cap on reverse/peel-off escapes (its default 25)
+        DeclareLaunchArgument('max_escapes', default_value='25'),
     ]
     robot_radius = ParameterValue(
         LaunchConfiguration('robot_radius'), value_type=float)
@@ -138,6 +140,8 @@ def generate_launch_description() -> LaunchDescription:
                          LaunchConfiguration('min_transit_len'), value_type=float),
                      'use_bump_map': ParameterValue(
                          LaunchConfiguration('tactile'), value_type=bool),
+                     'max_escapes': ParameterValue(
+                         LaunchConfiguration('max_escapes'), value_type=int),
                      'use_sim_time': True}],
         remappings=[('map', '/map'),
                     ('coverage_ratio', '/coverage_meter/ratio'),
