@@ -1,5 +1,5 @@
 {
-  "name": "sd1b",
+  "name": "sd2",
   "kit_ref": "m11",
   "arms": [
     {
@@ -14,6 +14,66 @@
     }
   ],
   "cases": [
+    {
+      "label": "a9a72d277_t",
+      "world": "sd:sd_9a72d277:tidy",
+      "executor": "reactive",
+      "runs": 1
+    },
+    {
+      "label": "ad41feb2e_t",
+      "world": "sd:sd_d41feb2e:tidy",
+      "executor": "reactive",
+      "runs": 1
+    },
+    {
+      "label": "a4622525a_t",
+      "world": "sd:sd_4622525a:tidy",
+      "executor": "reactive",
+      "runs": 1
+    },
+    {
+      "label": "a01e6ff14_t",
+      "world": "sd:sd_01e6ff14:tidy",
+      "executor": "reactive",
+      "runs": 1
+    },
+    {
+      "label": "ac75a7f14_t",
+      "world": "sd:sd_c75a7f14:tidy",
+      "executor": "reactive",
+      "runs": 1
+    },
+    {
+      "label": "a4a785828_t",
+      "world": "sd:sd_4a785828:tidy",
+      "executor": "reactive",
+      "runs": 1
+    },
+    {
+      "label": "a9f259b03_t",
+      "world": "sd:sd_9f259b03:tidy",
+      "executor": "reactive",
+      "runs": 1
+    },
+    {
+      "label": "a43f2fe58_t",
+      "world": "sd:sd_43f2fe58:tidy",
+      "executor": "reactive",
+      "runs": 1
+    },
+    {
+      "label": "aac7ce973_t",
+      "world": "sd:sd_ac7ce973:tidy",
+      "executor": "reactive",
+      "runs": 1
+    },
+    {
+      "label": "af9cb46b7_t",
+      "world": "sd:sd_f9cb46b7:tidy",
+      "executor": "reactive",
+      "runs": 1
+    },
     {
       "label": "a9a72d277_r",
       "world": "sd:sd_9a72d277",

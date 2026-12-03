@@ -1,0 +1,46 @@
+{
+  "name": "sd3",
+  "kit_ref": "m11",
+  "arms": [
+    {
+      "inst": "1",
+      "ref": "tactile-obstacle-layer",
+      "args": "tactile:=true tactile_map:=/out/tactile.json"
+    },
+    {
+      "inst": "2",
+      "ref": "tactile-obstacle-layer",
+      "args": "tactile:=true"
+    }
+  ],
+  "cases": [
+    {
+      "label": "ad41feb2e_days",
+      "world": "sd:sd_d41feb2e,sd:sd_d41feb2e:day2,sd:sd_d41feb2e",
+      "executor": "reactive",
+      "runs": 2,
+      "seq": 3
+    },
+    {
+      "label": "a4622525a_days",
+      "world": "sd:sd_4622525a,sd:sd_4622525a:day2,sd:sd_4622525a",
+      "executor": "reactive",
+      "runs": 2,
+      "seq": 3
+    },
+    {
+      "label": "ac75a7f14_days",
+      "world": "sd:sd_c75a7f14,sd:sd_c75a7f14:day2,sd:sd_c75a7f14",
+      "executor": "reactive",
+      "runs": 2,
+      "seq": 3
+    },
+    {
+      "label": "af9cb46b7_days",
+      "world": "sd:sd_f9cb46b7,sd:sd_f9cb46b7:day2,sd:sd_f9cb46b7",
+      "executor": "reactive",
+      "runs": 2,
+      "seq": 3
+    }
+  ]
+}
