@@ -9,12 +9,12 @@
     },
     {
       "inst": "2",
-      "ref": "699f9fe4fc3a857da1f92c26cb67de8c01ba7947",
+      "ref": "acc2a5a2592b3a8e8fb678b240a786b9afa32288",
       "args": "tactile:=true tactile_map:=/out/tactile.json"
     },
     {
       "inst": "3",
-      "ref": "699f9fe4fc3a857da1f92c26cb67de8c01ba7947",
+      "ref": "acc2a5a2592b3a8e8fb678b240a786b9afa32288",
       "args": "tactile:=true"
     }
   ],
