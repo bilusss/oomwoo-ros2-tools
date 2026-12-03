@@ -1,0 +1,36 @@
+{
+  "name": "m28gh",
+  "kit_ref": "m11",
+  "arms": [
+    {
+      "inst": "1",
+      "ref": "6fde6fc83936fbb9a833e4bef16e8ecb194a2816",
+      "args": "tactile:=true"
+    },
+    {
+      "inst": "2",
+      "ref": "76b3f51cc24cb4ebfb644985dfdfde399d8f82ac",
+      "args": "tactile:=true"
+    }
+  ],
+  "cases": [
+    {
+      "label": "tl_reactive",
+      "world": "test_room_low",
+      "executor": "reactive",
+      "runs": 8
+    },
+    {
+      "label": "tl_nav2",
+      "world": "test_room_low",
+      "executor": "nav2",
+      "runs": 6
+    },
+    {
+      "label": "lr_reactive",
+      "world": "living_room",
+      "executor": "reactive",
+      "runs": 6
+    }
+  ]
+}
