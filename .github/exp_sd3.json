@@ -4,12 +4,17 @@
   "arms": [
     {
       "inst": "1",
-      "ref": "tactile-obstacle-layer",
+      "ref": "76b3f51cc24cb4ebfb644985dfdfde399d8f82ac",
       "args": "tactile:=true tactile_map:=/out/tactile.json"
     },
     {
       "inst": "2",
-      "ref": "tactile-obstacle-layer",
+      "ref": "699f9fe4fc3a857da1f92c26cb67de8c01ba7947",
+      "args": "tactile:=true tactile_map:=/out/tactile.json"
+    },
+    {
+      "inst": "3",
+      "ref": "699f9fe4fc3a857da1f92c26cb67de8c01ba7947",
       "args": "tactile:=true"
     }
   ],
