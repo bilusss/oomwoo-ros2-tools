@@ -43,8 +43,9 @@ bump gives left/right/both -- not an exact angle. On each fresh bump this node:
     moved (a shoe or a bin the robot pushed) or the estimate was off;
   * with publish_costmap, publishes /bump_map/costmap (OccupancyGrid with
     /map's geometry, latched, sent again whenever it changes): 100 within
-    costmap_disc_radius of every contact the map does not explain, 0
-    elsewhere, for a Nav2 StaticLayer (use_maximum) -- the planners then route
+    costmap_disc_radius of every contact the map does not explain, -1
+    elsewhere, for a Nav2 StaticLayer in a costmap with use_maximum: true
+    (a StaticLayer otherwise overwrites the layers below it) -- the planners then route
     around what the bumpers found, and a forgotten contact leaves the costmap
     too. A contact is explained (a brush against something /map has) when an
     occupied or unknown /map cell lies within map_explain_tolerance of the
@@ -175,14 +176,16 @@ def disc_cells(cells, min_hits, radius):
 
 def costmap_data(cells, info, radius):
     """
-    Return OccupancyGrid data for the map info: 100 within radius cells of a cell, else 0.
+    Return OccupancyGrid data for the map info: 100 within radius cells of a cell, else -1.
 
-    cells are (ix, iy) contact cells on the same grid as info (index = floor of
+    -1 (no information) everywhere else, so a StaticLayer that takes the
+    maximum leaves those cells to the map and the other layers. cells are
+    (ix, iy) contact cells on the same grid as info (index = floor of
     (coordinate - origin) / resolution); cells off the map draw what part of
     their disc falls on it.
     """
     w, h = info.width, info.height
-    data = array('b', bytes(w * h))
+    data = array('b', [-1]) * (w * h)
     for ix, iy in disc_cells({c: 1 for c in cells}, 1, radius):
         if 0 <= ix < w and 0 <= iy < h:
             data[iy * w + ix] = 100

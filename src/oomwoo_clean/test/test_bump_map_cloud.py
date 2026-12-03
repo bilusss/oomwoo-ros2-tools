@@ -55,7 +55,8 @@ def test_costmap_data_draws_discs_on_the_map_grid_only():
     assert len(data) == 24
     # (0, 0) and its on-map neighbours; (8, 8) is off the map and too far to show
     assert [i for i, v in enumerate(data) if v == 100] == [0, 1, 6]
-    assert set(data) == {0, 100}
+    # no information elsewhere: the layer leaves those cells alone
+    assert set(data) == {-1, 100}
 
 
 def _map(width=10, height=10):
@@ -167,10 +168,10 @@ def test_the_costmap_has_only_the_contacts_the_map_does_not_explain():
     grid = published[0]
     assert grid.header.frame_id == 'map' and grid.info.width == 40
     assert grid.data[12 * 40 + 22] == 100 and grid.data[12 * 40 + 24] == 100
-    assert grid.data[29 * 40 + 20] == 0
+    assert grid.data[29 * 40 + 20] == -1
     assert sum(1 for v in grid.data if v == 100) == 13
     assert logs and not me._costmap_dirty
     # before localization the contacts are in odom: none of them is drawn
     me.frame = 'odom'
     MethodType(BumpMap._publish_costmap, me)()
-    assert set(published[1].data) == {0}
+    assert set(published[1].data) == {-1}

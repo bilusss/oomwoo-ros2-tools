@@ -38,9 +38,9 @@ def test_the_global_costmap_gets_the_layer_just_before_inflation(tmp_path):
     assert new == old[:i] + [LAYER] + old[i:]
     layer = nav['global_costmap']['global_costmap']['ros__parameters'][LAYER]
     assert layer['plugin'] == 'nav2_costmap_2d::StaticLayer'
-    assert layer['map_topic'] == COSTMAP_TOPIC
-    # adds cost only, and takes the latched grid
-    assert layer['use_maximum'] and layer['map_subscribe_transient_local']
+    assert layer['map_topic'] == COSTMAP_TOPIC and layer['map_subscribe_transient_local']
+    # a costmap parameter: without it the layer would overwrite the map's walls
+    assert nav['global_costmap']['global_costmap']['ros__parameters']['use_maximum'] is True
 
 
 def test_nothing_else_changes(tmp_path):
@@ -48,6 +48,7 @@ def test_nothing_else_changes(tmp_path):
     src = yaml.safe_load(Path(SIM_PARAMS).read_text())
     new = dict(nav['global_costmap']['global_costmap']['ros__parameters'])
     new.pop(LAYER)
+    new.pop('use_maximum')
     new['plugins'] = [p for p in new['plugins'] if p != LAYER]
     assert new == src['global_costmap']['global_costmap']['ros__parameters']
     rest = {k: v for k, v in nav.items() if k != 'global_costmap'}

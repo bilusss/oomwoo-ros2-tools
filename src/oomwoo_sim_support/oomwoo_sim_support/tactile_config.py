@@ -23,7 +23,12 @@ before its inflation layer, so the costmap's own inflation also grows the
 contacts and every Nav2 plan after the first touch goes around the spot. A
 StaticLayer, not a marking ObstacleLayer, because a contact can go again: when
 the robot drives through the spot (a pushed shoe, a misplaced estimate),
-bump_map sends the grid without it. use_maximum: the layer only adds cost.
+bump_map sends the grid without it. The costmap gets use_maximum: true (a
+costmap parameter that only static layers read; Nav2's default false makes
+every StaticLayer overwrite the cells below it, which would wipe the map's
+walls), and the grid has no information outside the contacts, so the layer
+only ever adds cost. The map's own static layer comes first and is unchanged
+by it (on the freshly reset costmap the maximum and an overwrite agree).
 Only the global costmap: the sim's controller does not check collisions.
 Writes a NEW params file; the source is never modified.
 """
@@ -46,9 +51,6 @@ def tactile_layer() -> dict:
         # bump_map latches the grid and sends it whole on every change
         'map_subscribe_transient_local': True,
         'subscribe_to_updates': False,
-        # never lower what the map and the other layers put there
-        'use_maximum': True,
-        'trinary_costmap': True,
     }
 
 
@@ -74,6 +76,8 @@ def build_tactile_overlay(nav_params_file: str | Path, *,
         plugins.insert(at, LAYER)
         params['plugins'] = plugins
         params[LAYER] = tactile_layer()
+        # static layers then take the maximum instead of overwriting
+        params['use_maximum'] = True
     target = Path(output_dir)
     if not target.is_dir():
         raise ValueError('output directory must exist')
