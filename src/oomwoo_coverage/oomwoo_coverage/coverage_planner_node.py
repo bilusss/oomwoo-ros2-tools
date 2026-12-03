@@ -243,7 +243,7 @@ class CoveragePlanner(Node):
         self.escape_window_sec = self.get_parameter('escape_window_sec').value
         self.wedge_zones = []        # [(x, y, r), ...] world-frame no-go pockets
         self.escapes_done = 0
-        self._escape_times = deque()     # when the escapes in the window fired
+        self._escape_times = deque()     # clock s at which the window's escapes fired
 
         # --- ROS plumbing -------------------------------------------------
         # Coverage % comes from the coverage_meter (ground-truth based), so this
@@ -903,7 +903,7 @@ class CoveragePlanner(Node):
             if zone is not None and not _pt_in_zones(*zone, self.wedge_zones):
                 self.wedge_zones.append((*zone, self.wedge_avoid_radius))
             self.escapes_done += 1
-            self._escape_times.append(self.get_clock().now())
+            self._escape_times.append(self._clock_sec())
             self._escape_az = self._escape_angular()
             self._bump_left_held_since = None
             self._bump_right_held_since = None
@@ -993,7 +993,7 @@ class CoveragePlanner(Node):
         # Reverse out — only within the escape budget, so a pathological world
         # can't loop forever (pruning still carries the sweep past it).
         if allowed:
-            self._escape_times.append(self.get_clock().now())
+            self._escape_times.append(self._clock_sec())
             self._escape_az = self._escape_angular()
             how = 'reverse' if self._escape_az == 0.0 else \
                 f'reverse+turn {self._escape_az:+.1f} away from bumper'
@@ -1022,12 +1022,17 @@ class CoveragePlanner(Node):
         return (f'escape {self.escapes_done}; {len(self._escape_times)}/{self.max_escapes} '
                 f'in the last {self.escape_window_sec:.0f} s')
 
+    def _clock_sec(self) -> float:
+        """Return the node clock (sim time in the sim) in seconds."""
+        return self.get_clock().now().nanoseconds * 1e-9
+
     def _escape_budget_left(self) -> bool:
         """Return True while an escape may fire: under max_escapes in the window (or the run)."""
         if self.escape_window_sec <= 0.0:
             return self.escapes_done < self.max_escapes
-        horizon = self.get_clock().now() - rclpy.duration.Duration(
-            seconds=self.escape_window_sec)
+        # plain seconds: a Time before the clock's zero (now - window early in a
+        # sim run) raises in rclpy
+        horizon = self._clock_sec() - self.escape_window_sec
         while self._escape_times and self._escape_times[0] < horizon:
             self._escape_times.popleft()
         return len(self._escape_times) < self.max_escapes

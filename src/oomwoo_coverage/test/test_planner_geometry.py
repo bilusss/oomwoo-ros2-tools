@@ -263,20 +263,31 @@ def test_the_escape_budget_counts_per_window_and_refills():
     from oomwoo_coverage.coverage_planner_node import CoveragePlanner
     from rclpy.time import Time
 
-    now = [Time(seconds=1000)]
+    now = [Time(seconds=5)]                 # early in a sim run: now - window < 0
     me = SimpleNamespace(escape_window_sec=600.0, max_escapes=2, escapes_done=0,
                          _escape_times=deque(),
                          get_clock=lambda: SimpleNamespace(now=lambda: now[0]))
+    me._clock_sec = MethodType(CoveragePlanner._clock_sec, me)
     left = MethodType(CoveragePlanner._escape_budget_left, me)
-    assert left()
-    me._escape_times.extend([Time(seconds=900), Time(seconds=950)])
-    me.escapes_done = 2
+
+    def escape_at(sec):
+        now[0] = Time(seconds=sec)
+        assert left()
+        me._escape_times.append(me._clock_sec())
+        me.escapes_done += 1
+
+    escape_at(5)
+    escape_at(300)
     assert not left()                       # two in the last 600 s
-    now[0] = Time(seconds=1520)             # the first one is older than 600 s now
-    assert left() and len(me._escape_times) == 1
+    now[0] = Time(seconds=604)
+    assert not left()                       # 5 s is still inside the window
+    now[0] = Time(seconds=606)
+    assert left() and list(me._escape_times) == [300.0]
+    now[0] = Time(seconds=901)
+    assert left() and len(me._escape_times) == 0
     me.escape_window_sec = 0.0              # the whole run, as before: 2 of 2 used
     assert not left()
     count = MethodType(CoveragePlanner._escape_count, me)
     assert count() == 'escape 2/2'
     me.escape_window_sec = 600.0
-    assert count() == 'escape 2; 1/2 in the last 600 s'
+    assert count() == 'escape 2; 0/2 in the last 600 s'
