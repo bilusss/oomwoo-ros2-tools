@@ -62,6 +62,11 @@ jobs:
           repository: bilusss/oomwoo-health-kit
           ref: ${{ needs.plan.outputs.kit }}
           path: kit
+          # the kit's results/ (raw runs) is most of it and no job needs it
+          sparse-checkout: |
+            tools
+            worlds
+            bench
       - name: Free disk space for the 10 GB dev image
         run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
       - name: Pull makerspet/oomwoo:jazzy-dev

@@ -1,0 +1,25 @@
+{
+  "name": "m26gh",
+  "kit_ref": "m11",
+  "arms": [
+    {
+      "inst": "1",
+      "ref": "acc2a5a2592b3a8e8fb678b240a786b9afa32288",
+      "args": "tactile:=true tactile_map:=/out/tactile.json"
+    },
+    {
+      "inst": "2",
+      "ref": "acc2a5a2592b3a8e8fb678b240a786b9afa32288",
+      "args": "tactile:=true"
+    }
+  ],
+  "cases": [
+    {
+      "label": "tl_reactive",
+      "world": "test_room_low",
+      "executor": "reactive",
+      "runs": 4,
+      "seq": 5
+    }
+  ]
+}
