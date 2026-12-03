@@ -30,7 +30,9 @@ walls), and the grid has no information outside the contacts, so the layer
 only ever adds cost. The map's own static layer comes first and is unchanged
 by it (on the freshly reset costmap the maximum and an overwrite agree).
 Only the global costmap: the sim's controller does not check collisions.
-Writes a NEW params file; the source is never modified.
+Like any StaticLayer it counts as current only once its first grid arrived,
+and Nav2's planner waits for that: bump_map sends an empty grid as soon as it
+has /map. Writes a NEW params file; the source is never modified.
 """
 from __future__ import annotations
 

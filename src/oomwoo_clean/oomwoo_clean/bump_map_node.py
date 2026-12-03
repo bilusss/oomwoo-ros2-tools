@@ -97,6 +97,7 @@ SIDE_CODE = {'both': BumpEvent.SIDE_BOTH,
              'right': BumpEvent.SIDE_RIGHT}
 SIDE_COLOR = {'both': (1.0, 0.9, 0.1), 'left': (0.2, 0.4, 1.0),
               'right': (0.2, 0.9, 0.3)}
+PLACE_ALONG = ('approach', 'heading')
 
 
 def latched_qos() -> QoSProfile:
@@ -205,16 +206,21 @@ def load_contacts(path, frame):
             data = json.load(f)
         if data.get('frame') != frame:
             return []
-        out = []
-        for c in data.get('contacts', []):
+        contacts = data.get('contacts', [])
+    except (OSError, ValueError, TypeError, AttributeError):
+        return []
+    out = []
+    for c in contacts if isinstance(contacts, list) else []:
+        # one bad entry costs that entry, not the file
+        try:
             if len(c) != 6 or c[2] not in SIDE_CODE:
                 continue
             x, y, rx, ry, rth = (float(c[i]) for i in (0, 1, 3, 4, 5))
-            if all(math.isfinite(v) for v in (x, y, rx, ry, rth)):
-                out.append((x, y, c[2], rx, ry, rth))
-        return out
-    except (OSError, ValueError, TypeError, AttributeError):
-        return []
+        except (ValueError, TypeError):
+            continue
+        if all(math.isfinite(v) for v in (x, y, rx, ry, rth)):
+            out.append((x, y, c[2], rx, ry, rth))
+    return out
 
 
 def save_contacts(path, frame, pts) -> None:
@@ -225,6 +231,8 @@ def save_contacts(path, frame, pts) -> None:
                    'contacts': [[round(x, 4), round(y, 4), side,
                                  round(rx, 4), round(ry, 4), round(rth, 4)]
                                 for x, y, side, rx, ry, rth in pts]}, f)
+        f.flush()
+        os.fsync(f.fileno())
     os.replace(tmp, path)
 
 
@@ -257,8 +265,19 @@ class BumpMap(Node):
         # 'approach' (default) or 'heading': the direction a contact is placed
         # in, before the side bias
         self.place_along = self.declare_parameter('place_along', 'approach').value
-        # forget a contact once the robot centre comes this close (m; 0 = never)
+        if self.place_along not in PLACE_ALONG:
+            self.get_logger().warn(
+                'bump_map: place_along %r is not one of %s; using approach'
+                % (self.place_along, PLACE_ALONG))
+            self.place_along = 'approach'
+        # forget a contact once the robot centre comes this close (m; 0 = never);
+        # it must stay below contact_radius, or every new contact goes at once
         self.clear_r = self.declare_parameter('clear_radius', 0.0).value
+        if self.clear_r > 0.0 and self.clear_r >= self.radius:
+            self.get_logger().warn(
+                'bump_map: clear_radius %.3f is not below contact_radius %.3f; '
+                'not forgetting contacts' % (self.clear_r, self.radius))
+            self.clear_r = 0.0
         # /bump_map/costmap (off unless publish_costmap): the contacts /map does
         # not explain, each grown to a disc of costmap_disc_radius, which the
         # costmap's own inflation then grows further. A contact is explained
@@ -315,6 +334,15 @@ class BumpMap(Node):
             'bump_map: building the tactile obstacle map from bumper contacts')
 
     def _on_params(self, params) -> SetParametersResult:
+        new = {p.name: p.value for p in params}
+        clear = new.get('clear_radius', self.clear_r)
+        if clear > 0.0 and clear >= new.get('contact_radius', self.radius):
+            return SetParametersResult(
+                successful=False,
+                reason='clear_radius must stay below contact_radius')
+        if new.get('place_along', self.place_along) not in PLACE_ALONG:
+            return SetParametersResult(
+                successful=False, reason='place_along must be one of %s' % (PLACE_ALONG,))
         for p in params:
             if p.name == 'contact_radius':
                 self.radius = p.value
@@ -324,6 +352,10 @@ class BumpMap(Node):
                 self.max_gap = p.value
             elif p.name == 'occupied_min_hits':
                 self.min_hits = p.value
+                self._costmap_dirty = True
+            elif p.name == 'bumper_radius':
+                self.bumper_r = p.value
+                self._costmap_dirty = True
             elif p.name == 'refractory_sec':
                 self.refractory = p.value
             elif p.name == 'approach_dt':
@@ -427,6 +459,8 @@ class BumpMap(Node):
             'bump_map: localization up -- rebased %d contacts into [%s]'
             % (len(self.pts), self.frame))
         self._restore()
+        if self.pts:
+            self._save()
 
     def _lookup(self, frame):
         try:
@@ -543,7 +577,20 @@ class BumpMap(Node):
             'bump_map: forgot %d contact(s) the robot drove through at '
             '(%.2f, %.2f); %d left' % (len(self.pts) - len(keep), rx, ry, len(keep)))
         self.pts = keep
-        self.runs = [r for r in ([p for p in run if p not in gone] for run in self.runs) if r]
+        # split a wall run where a forgotten contact was, not join across it
+        runs = []
+        for run in self.runs:
+            seg = []
+            for p in run:
+                if p in gone:
+                    if seg:
+                        runs.append(seg)
+                    seg = []
+                else:
+                    seg.append(p)
+            if seg:
+                runs.append(seg)
+        self.runs = runs
         self._rebuild_cells()
         self._publish(force=True)
         self._save()
@@ -577,6 +624,17 @@ class BumpMap(Node):
             self.get_logger().info(
                 'bump_map: %d contacts; %d map cells of them not explained by the map'
                 % (len(self.pts), len(kept)))
+
+    def _publish_event(self, now, cx, cy, rx, ry, ax, ay, heading, side) -> None:
+        ev = BumpEvent()
+        ev.header.frame_id = self.frame
+        ev.header.stamp = now.to_msg()
+        ev.contact = Point(x=cx, y=cy, z=0.0)
+        ev.robot = Point(x=rx, y=ry, z=0.0)
+        ev.approach = Point(x=ax, y=ay, z=0.0)
+        ev.heading = heading
+        ev.side = SIDE_CODE[side]
+        self.event_pub.publish(ev)
 
     def _publish(self, force=False) -> None:
         # force: also when the last contact was just forgotten

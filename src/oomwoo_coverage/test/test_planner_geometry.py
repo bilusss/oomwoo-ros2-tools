@@ -389,3 +389,17 @@ def test_bump_map_in_another_frame_is_ignored():
     me, cb, grid, _ = _bump_map_stub(frame='odom')
     cb(grid)
     assert len(me.bump_pts) == 0
+
+
+def test_default_clearance_keeps_the_robot_off_a_costmap_disc():
+    from oomwoo_coverage.coverage_planner_node import BUMP_CLEARANCE
+
+    # bump_map's 0.10 m disc on the 0.05 m grid: 13 cells round the contact cell
+    pts = np.array([(dx * 0.05, dy * 0.05) for dx in range(-2, 3) for dy in range(-2, 3)
+                    if dx * dx + dy * dy <= 4], dtype=float)
+    for k in range(72):
+        th = np.radians(5 * k)
+        p = (0.19 * np.cos(th), 0.19 * np.sin(th))
+        # a robot centre 0.19 m from the contact touches it (radius 0.1745): kept off
+        assert _min_dist_to_segment(pts, p, p) < BUMP_CLEARANCE
+    assert _min_dist_to_segment(pts, (0.24, 0.0), (0.24, 0.0)) > BUMP_CLEARANCE

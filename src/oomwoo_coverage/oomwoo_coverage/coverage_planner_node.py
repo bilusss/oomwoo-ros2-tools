@@ -91,6 +91,10 @@ def latched_qos() -> QoSProfile:
     )
 
 
+# default bump_clearance (see __init__)
+BUMP_CLEARANCE = 0.13
+
+
 class CoveragePlanner(Node):
     def __init__(self) -> None:
         super().__init__('coverage_planner')
@@ -252,10 +256,11 @@ class CoveragePlanner(Node):
         # Nav2 instead. Without this the robot drives into the same spot again
         # on every later pass, transit or gap-fill that crosses it.
         self.declare_parameter('use_bump_map', False)
-        # m from a bump costmap cell: with bump_map's 0.10 m disc a robot
-        # centre stays 0.20 m from the contact (true radius 0.1745), as the
-        # costmap's keep-out does (the disc plus the sim's 0.10 m inflation)
-        self.declare_parameter('bump_clearance', 0.10)
+        # m from a bump costmap cell: around bump_map's 0.10 m disc (13 cells
+        # at 0.05 m) this keeps a robot centre at least 0.20 m from the
+        # contact in every direction (0.23 m along the grid axes); the robot's
+        # true radius is 0.1745 m
+        self.declare_parameter('bump_clearance', BUMP_CLEARANCE)
         self.use_bump_map = self.get_parameter('use_bump_map').value
         self.bump_clearance = self.get_parameter('bump_clearance').value
         self.bump_pts = np.zeros((0, 2))    # bump costmap cells (centres)
