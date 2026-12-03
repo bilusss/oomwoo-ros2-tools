@@ -76,6 +76,8 @@ def generate_launch_description() -> LaunchDescription:
         # reactive-executor tuning (only used when executor:=reactive)
         DeclareLaunchArgument('v_cruise', default_value='0.35'),
         DeclareLaunchArgument('min_transit_len', default_value='0.7'),
+        # the planner's per-run cap on reverse/peel-off escapes (its default 25)
+        DeclareLaunchArgument('max_escapes', default_value='25'),
     ]
     robot_radius = ParameterValue(
         LaunchConfiguration('robot_radius'), value_type=float)
@@ -128,6 +130,8 @@ def generate_launch_description() -> LaunchDescription:
                          LaunchConfiguration('v_cruise'), value_type=float),
                      'min_transit_len': ParameterValue(
                          LaunchConfiguration('min_transit_len'), value_type=float),
+                     'max_escapes': ParameterValue(
+                         LaunchConfiguration('max_escapes'), value_type=int),
                      'use_sim_time': True}],
         remappings=[('map', '/map'),
                     ('coverage_ratio', '/coverage_meter/ratio'),
