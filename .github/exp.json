@@ -1,15 +1,20 @@
 {
-  "name": "esc1",
+  "name": "esc2",
   "kit_ref": "m11",
   "arms": [
     {
       "inst": "1",
-      "ref": "743d301b1104e89ae987eecc224de6d6b1d522a8",
-      "args": "max_escapes:=25"
+      "ref": "fd4ae9ba466253b93e7f6ca793a54ad509c7ccae",
+      "args": ""
     },
     {
       "inst": "2",
-      "ref": "743d301b1104e89ae987eecc224de6d6b1d522a8",
+      "ref": "fd4ae9ba466253b93e7f6ca793a54ad509c7ccae",
+      "args": "escape_window:=600.0"
+    },
+    {
+      "inst": "3",
+      "ref": "fd4ae9ba466253b93e7f6ca793a54ad509c7ccae",
       "args": "max_escapes:=100"
     }
   ],

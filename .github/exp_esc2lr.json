@@ -1,0 +1,24 @@
+{
+  "name": "esc2lr",
+  "kit_ref": "m11",
+  "arms": [
+    {
+      "inst": "1",
+      "ref": "fd4ae9ba466253b93e7f6ca793a54ad509c7ccae",
+      "args": ""
+    },
+    {
+      "inst": "2",
+      "ref": "fd4ae9ba466253b93e7f6ca793a54ad509c7ccae",
+      "args": "escape_window:=600.0"
+    }
+  ],
+  "cases": [
+    {
+      "label": "lr_reactive",
+      "world": "living_room",
+      "executor": "reactive",
+      "runs": 6
+    }
+  ]
+}
