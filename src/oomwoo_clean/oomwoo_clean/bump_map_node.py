@@ -26,7 +26,10 @@ bump gives left/right/both -- not an exact angle. On each fresh bump this node:
     then promotes to `map`, rebasing what it captured (pure-bumper stays odom);
   * places the contact along the APPROACH direction (a diff-drive moves along
     its heading, taken from a short pose history) at contact_radius, biased
-    toward the side that fired -- more principled than a fixed per-half angle;
+    toward the side that fired -- more principled than a fixed per-half angle.
+    place_along:=heading takes the robot's heading instead: the robot is often
+    turning or backing when a bumper fires, and the approach then points away
+    from the bumper;
   * accumulates it into a sparse occupancy grid -> /bump_map (latched); a cell
     counts hits so repeated contacts reinforce a wall and a one-off stays faint;
   * connects consecutive contacts into wall segments -> /bump_map/walls, but
@@ -35,25 +38,30 @@ bump gives left/right/both -- not an exact angle. On each fresh bump this node:
   * publishes a /bump_event (oomwoo_msgs/BumpEvent): contact, robot, approach,
     heading, side -- the seam where richer optical-interrupter bumpers (per-side
     depress amount + rate -> exact contact angle) plug in later;
-  * with publish_points, publishes the occupied cells as /bump_map/points
-    (sensor_msgs/PointCloud2, latched), each grown to a disc of
-    points_disc_radius, for a marking-only Nav2 ObstacleLayer: the planners
-    then route around what the bumpers found. points_map_margin > 0 leaves out
-    contacts that close to an obstacle (or unknown space) on /map: a costmap
-    with a static layer has those already;
+  * with clear_radius > 0, forgets a contact once the robot centre comes that
+    close to it: the body then covers the spot, so what was touched there has
+    moved (a shoe or a bin the robot pushed) or the estimate was off;
+  * with publish_costmap, publishes /bump_map/costmap (OccupancyGrid with
+    /map's geometry, latched, sent again whenever it changes): 100 within
+    costmap_disc_radius of every contact the map does not explain, 0
+    elsewhere, for a Nav2 StaticLayer (use_maximum) -- the planners then route
+    around what the bumpers found, and a forgotten contact leaves the costmap
+    too. A contact is explained (a brush against something /map has) when an
+    occupied or unknown /map cell lies within map_explain_tolerance of the
+    bumper half that fired, at bumper_radius from the robot centre;
   * with map_file set, keeps the contacts across runs: it loads them once it
-    maps in target_frame and saves them after every new contact there, so the
+    maps in target_frame and saves them after every change there, so the
     next cleaning of the same map starts knowing what the last one touched.
 
 Values are ROS parameters; the launch seeds them from `kaia set bump_map.*` and
 they are live.
 """
 
+from array import array
 from collections import deque
 import json
 import math
 import os
-import struct
 
 from geometry_msgs.msg import Point
 
@@ -77,8 +85,6 @@ from rclpy.time import Time
 
 from ros_gz_interfaces.msg import Contacts
 
-from sensor_msgs.msg import PointCloud2, PointField
-
 from std_msgs.msg import ColorRGBA
 
 from tf2_ros import Buffer, TransformException, TransformListener
@@ -99,19 +105,19 @@ def latched_qos() -> QoSProfile:
         durability=QoSDurabilityPolicy.TRANSIENT_LOCAL)
 
 
-def explained_by_map(x, y, info, data, margin) -> bool:
+def near_obstacle(x, y, info, data, tol) -> bool:
     """
-    Return True if (x, y) lies within margin of an occupied or unknown map cell.
+    Return True if an occupied or unknown map cell lies within tol of (x, y).
 
-    info and data are an OccupancyGrid's (unrotated); a point off the map is
-    not explained.
+    info and data are an OccupancyGrid's (unrotated). Off the map counts as
+    unknown space.
     """
     res = info.resolution
     mx = int(math.floor((x - info.origin.position.x) / res))
     my = int(math.floor((y - info.origin.position.y) / res))
     if not (0 <= mx < info.width and 0 <= my < info.height):
-        return False
-    r = int(round(margin / res))
+        return True
+    r = int(round(tol / res))
     for j in range(max(0, my - r), min(info.height, my + r + 1)):
         for i in range(max(0, mx - r), min(info.width, mx + r + 1)):
             if (i - mx) ** 2 + (j - my) ** 2 > r * r:
@@ -122,9 +128,31 @@ def explained_by_map(x, y, info, data, margin) -> bool:
     return False
 
 
-def pack_xyz(points) -> bytes:
-    """Pack [(x, y, z), ...] as little-endian float32 triples (PointCloud2 data)."""
-    return b''.join(struct.pack('<fff', x, y, z) for x, y, z in points)
+# the bumper halves, in degrees from the heading: each switch covers a 90 deg
+# half of the front arc; both at once is a contact at the front or one on each
+BUMPER_HALVES = {'left': (0.0, 90.0), 'right': (-90.0, 0.0)}
+BOTH_FRONT = (-25.0, 25.0)
+
+
+def arc_explained(rx, ry, heading, side, info, data, radius, tol) -> bool:
+    """
+    Return True if the map has an obstacle where the bumper half that fired is.
+
+    Such a contact is a brush against something the map already has.
+    (rx, ry, heading) is the robot pose at the contact, radius the bumper's
+    from the robot centre. For 'both' the obstacle must be at the front, or
+    the map must explain each half on its own.
+    """
+    def explains(lo, hi, n=10):
+        for k in range(n):
+            a = heading + math.radians(lo + (hi - lo) * k / (n - 1))
+            if near_obstacle(rx + radius * math.cos(a), ry + radius * math.sin(a),
+                             info, data, tol):
+                return True
+        return False
+    if side in BUMPER_HALVES:
+        return explains(*BUMPER_HALVES[side])
+    return explains(*BOTH_FRONT) or all(explains(*h) for h in BUMPER_HALVES.values())
 
 
 def disc_cells(cells, min_hits, radius):
@@ -145,12 +173,29 @@ def disc_cells(cells, min_hits, radius):
     return sorted(out)
 
 
+def costmap_data(cells, info, radius):
+    """
+    Return OccupancyGrid data for the map info: 100 within radius cells of a cell, else 0.
+
+    cells are (ix, iy) contact cells on the same grid as info (index = floor of
+    (coordinate - origin) / resolution); cells off the map draw what part of
+    their disc falls on it.
+    """
+    w, h = info.width, info.height
+    data = array('b', bytes(w * h))
+    for ix, iy in disc_cells({c: 1 for c in cells}, 1, radius):
+        if 0 <= ix < w and 0 <= iy < h:
+            data[iy * w + ix] = 100
+    return data
+
+
 def load_contacts(path, frame):
     """
-    Return the [(x, y, side), ...] contacts saved in path for frame.
+    Return the contacts saved in path for frame: [(x, y, side, rx, ry, rth), ...].
 
-    A missing, unreadable or malformed file, or one saved in another frame,
-    gives no contacts: the map then starts empty, as without a file.
+    (x, y) is the contact estimate and (rx, ry, rth) the robot pose when it was
+    made. A missing, unreadable or malformed file, or one saved in another
+    frame, gives no contacts: the map then starts empty, as without a file.
     """
     try:
         with open(path, encoding='utf-8') as f:
@@ -158,9 +203,12 @@ def load_contacts(path, frame):
         if data.get('frame') != frame:
             return []
         out = []
-        for x, y, side in data.get('contacts', []):
-            if side in SIDE_CODE and math.isfinite(float(x)) and math.isfinite(float(y)):
-                out.append((float(x), float(y), side))
+        for c in data.get('contacts', []):
+            if len(c) != 6 or c[2] not in SIDE_CODE:
+                continue
+            x, y, rx, ry, rth = (float(c[i]) for i in (0, 1, 3, 4, 5))
+            if all(math.isfinite(v) for v in (x, y, rx, ry, rth)):
+                out.append((x, y, c[2], rx, ry, rth))
         return out
     except (OSError, ValueError, TypeError, AttributeError):
         return []
@@ -171,7 +219,9 @@ def save_contacts(path, frame, pts) -> None:
     tmp = f'{path}.tmp'
     with open(tmp, 'w', encoding='utf-8') as f:
         json.dump({'frame': frame,
-                   'contacts': [[round(x, 4), round(y, 4), side] for x, y, side in pts]}, f)
+                   'contacts': [[round(x, 4), round(y, 4), side,
+                                 round(rx, 4), round(ry, 4), round(rth, 4)]
+                                for x, y, side, rx, ry, rth in pts]}, f)
     os.replace(tmp, path)
 
 
@@ -201,14 +251,24 @@ class BumpMap(Node):
         self.fresh = Duration(seconds=fresh)
         hz = self.declare_parameter('control_hz', 20.0).value
         pub_hz = self.declare_parameter('publish_hz', 2.0).value
-        # /bump_map/points (off unless publish_points): every contact grown to
-        # a disc of points_disc_radius, which the costmap's own inflation then
-        # grows further; contacts within points_map_margin of an obstacle or
-        # unknown space on /map are left out (0 = keep all, no /map needed)
-        self.points_on = self.declare_parameter('publish_points', False).value
-        self.disc_r = self.declare_parameter('points_disc_radius', 0.10).value
-        self.map_margin = self.declare_parameter('points_map_margin', 0.0).value
+        # 'approach' (default) or 'heading': the direction a contact is placed
+        # in, before the side bias
+        self.place_along = self.declare_parameter('place_along', 'approach').value
+        # forget a contact once the robot centre comes this close (m; 0 = never)
+        self.clear_r = self.declare_parameter('clear_radius', 0.0).value
+        # /bump_map/costmap (off unless publish_costmap): the contacts /map does
+        # not explain, each grown to a disc of costmap_disc_radius, which the
+        # costmap's own inflation then grows further. A contact is explained
+        # when /map has an obstacle or unknown space within
+        # map_explain_tolerance of the bumper half that fired, bumper_radius
+        # from the robot centre (0 = every contact counts)
+        self.costmap_on = self.declare_parameter('publish_costmap', False).value
+        self.disc_r = self.declare_parameter('costmap_disc_radius', 0.10).value
+        self.explain_tol = self.declare_parameter('map_explain_tolerance', 0.05).value
+        self.bumper_r = self.declare_parameter('bumper_radius', 0.175).value
         self.static_map = None
+        self._costmap_dirty = False
+        self._unexplained_n = None
         # map_file: contacts persist across runs (in target_frame only; '' = off)
         self.map_file = self.declare_parameter('map_file', '').value
         self._saved = load_contacts(self.map_file, self.target_frame) \
@@ -221,13 +281,12 @@ class BumpMap(Node):
             OccupancyGrid, 'bump_map', latched_qos())
         self.marker_pub = self.create_publisher(
             MarkerArray, 'bump_map/walls', latched_qos())
-        self.cloud_pub = None
-        if self.points_on:
-            self.cloud_pub = self.create_publisher(
-                PointCloud2, 'bump_map/points', latched_qos())
-            if self.map_margin > 0.0:
-                self.create_subscription(
-                    OccupancyGrid, 'map', self._on_map, latched_qos())
+        self.costmap_pub = None
+        if self.costmap_on:
+            self.costmap_pub = self.create_publisher(
+                OccupancyGrid, 'bump_map/costmap', latched_qos())
+            self.create_subscription(
+                OccupancyGrid, 'map', self._on_map, latched_qos())
         self.event_pub = self.create_publisher(BumpEvent, 'bump_event', 10)
         self.create_subscription(
             Contacts, 'bumper_left/contact', self._left_cb, 10)
@@ -242,7 +301,9 @@ class BumpMap(Node):
         self.frame = None            # locked target frame (map or odom)
         self.cells = {}              # (ix, iy) -> hit count
         self.runs = []               # wall polylines [[(x, y), ...], ...]
-        self.pts = []                # contact points [(x, y, side), ...]
+        # contacts [(x, y, side, rx, ry, rth), ...]: the estimate and the
+        # robot pose it was made from
+        self.pts = []
 
         self.create_timer(1.0 / hz, self._tick)
         self.create_timer(1.0 / max(pub_hz, 1e-3), self._publish)
@@ -266,12 +327,21 @@ class BumpMap(Node):
                 self.approach_dt = p.value
             elif p.name == 'bumper_fresh_sec':
                 self.fresh = Duration(seconds=p.value)
-            elif p.name == 'points_disc_radius':
+            elif p.name == 'clear_radius':
+                self.clear_r = p.value
+            elif p.name == 'place_along':
+                self.place_along = p.value
+            elif p.name == 'costmap_disc_radius':
                 self.disc_r = p.value
+                self._costmap_dirty = True
+            elif p.name == 'map_explain_tolerance':
+                self.explain_tol = p.value
+                self._costmap_dirty = True
         return SetParametersResult(successful=True)
 
     def _on_map(self, msg: OccupancyGrid) -> None:
         self.static_map = msg
+        self._costmap_dirty = True
 
     def _left_cb(self, msg: Contacts) -> None:
         if msg.contacts:
@@ -303,14 +373,22 @@ class BumpMap(Node):
         # the saved contacts are in target_frame: add them once we map there
         if self.frame != self.target_frame or not self._saved:
             return
-        for (x, y, side) in self._saved:
-            key = (int(math.floor(x / self.res)), int(math.floor(y / self.res)))
-            self.cells[key] = self.cells.get(key, 0) + 1
-            self.pts.append((x, y, side))
+        self.pts.extend(self._saved)
+        self._rebuild_cells()
         self.get_logger().info(
             'bump_map: %d contacts from %s' % (len(self._saved), self.map_file))
         self._saved = []
         self._publish()
+
+    def _key(self, x, y):
+        return (int(math.floor(x / self.res)), int(math.floor(y / self.res)))
+
+    def _rebuild_cells(self) -> None:
+        self.cells = {}
+        for c in self.pts:
+            key = self._key(c[0], c[1])
+            self.cells[key] = self.cells.get(key, 0) + 1
+        self._costmap_dirty = True
 
     def _maybe_upgrade(self) -> None:
         # Promote odom -> map the instant localization comes up, rebasing every
@@ -336,13 +414,10 @@ class BumpMap(Node):
 
         def xf(x, y):
             return (tx + c * x - s * y, ty + s * x + c * y)
-        self.pts = [(*xf(x, y), side) for (x, y, side) in self.pts]
+        self.pts = [(*xf(x, y), side, *xf(rx, ry), rth + yaw)
+                    for (x, y, side, rx, ry, rth) in self.pts]
         self.runs = [[xf(x, y) for (x, y) in run] for run in self.runs]
-        self.cells = {}
-        for (x, y, _side) in self.pts:
-            key = (int(math.floor(x / self.res)),
-                   int(math.floor(y / self.res)))
-            self.cells[key] = self.cells.get(key, 0) + 1
+        self._rebuild_cells()
         self._hist.clear()
         self.frame = self.target_frame
         self.get_logger().info(
@@ -365,6 +440,9 @@ class BumpMap(Node):
         now = self.get_clock().now()
         self._sample_pose(now)     # keep the approach history, lock frame early
         self._maybe_upgrade()      # promote odom -> map once localization is up
+        self._forget_driven_through()
+        if self._costmap_dirty:
+            self._publish_costmap()
         left = self._pressed(self._left_t, now)
         right = self._pressed(self._right_t, now)
         if not (left or right):
@@ -404,19 +482,23 @@ class BumpMap(Node):
         # approach direction: actual motion if we moved, else the heading
         dx, dy = rx - ax, ry - ay
         adir = math.atan2(dy, dx) if math.hypot(dx, dy) > 1e-3 else rth
-        # place the contact along the approach, biased to the side that fired
+        # place the contact along the heading (the bumper is on the robot, and
+        # the robot is often turning or backing when it fires) or along the
+        # approach, biased to the side that fired
+        base = adir if self.place_along == 'approach' else rth
         phi = math.radians(self.side_deg) * (
             1.0 if side == 'left' else -1.0 if side == 'right' else 0.0)
-        cx = rx + self.radius * math.cos(adir + phi)
-        cy = ry + self.radius * math.sin(adir + phi)
-        self._add(cx, cy, side)
+        cx = rx + self.radius * math.cos(base + phi)
+        cy = ry + self.radius * math.sin(base + phi)
+        self._add(cx, cy, side, rx, ry, rth)
         self._publish_event(now, cx, cy, rx, ry, ax, ay, rth, side)
         return True
 
-    def _add(self, x, y, side) -> None:
-        key = (int(math.floor(x / self.res)), int(math.floor(y / self.res)))
+    def _add(self, x, y, side, rx, ry, rth) -> None:
+        key = self._key(x, y)
         self.cells[key] = self.cells.get(key, 0) + 1
-        self.pts.append((x, y, side))
+        self.pts.append((x, y, side, rx, ry, rth))
+        self._costmap_dirty = True
         # continue the current wall run unless the sides alternate left<->right
         # (a two-switch "the wall ended" signal) or the gap is too big.
         cont = bool(self.runs and self.runs[-1])
@@ -431,6 +513,9 @@ class BumpMap(Node):
         else:
             self.runs.append([(x, y)])
         self._publish()
+        self._save()
+
+    def _save(self) -> None:
         if self.map_file and self.frame == self.target_frame:
             try:
                 save_contacts(self.map_file, self.frame, self.pts)
@@ -439,27 +524,67 @@ class BumpMap(Node):
                     'bump_map: cannot save %s: %s' % (self.map_file, err),
                     throttle_duration_sec=30.0)
 
-    def _publish_event(self, now, cx, cy, rx, ry, ax, ay, heading, side) -> None:
-        ev = BumpEvent()
-        ev.header.frame_id = self.frame
-        ev.header.stamp = now.to_msg()
-        ev.contact = Point(x=cx, y=cy, z=0.0)
-        ev.robot = Point(x=rx, y=ry, z=0.0)
-        ev.approach = Point(x=ax, y=ay, z=0.0)
-        ev.heading = heading
-        ev.side = SIDE_CODE[side]
-        self.event_pub.publish(ev)
+    def _forget_driven_through(self) -> None:
+        # the robot centre this close to a contact: the body covers the spot,
+        # so nothing solid is there now (it was pushed away, or the estimate
+        # was off). Rigid things the bumper found keep the robot out.
+        if self.clear_r <= 0.0 or not self.pts or not self._hist:
+            return
+        _, rx, ry, _ = self._hist[-1]
+        r2 = self.clear_r * self.clear_r
+        keep = [c for c in self.pts if (c[0] - rx) ** 2 + (c[1] - ry) ** 2 > r2]
+        if len(keep) == len(self.pts):
+            return
+        gone = {(c[0], c[1]) for c in self.pts} - {(c[0], c[1]) for c in keep}
+        self.get_logger().info(
+            'bump_map: forgot %d contact(s) the robot drove through at '
+            '(%.2f, %.2f); %d left' % (len(self.pts) - len(keep), rx, ry, len(keep)))
+        self.pts = keep
+        self.runs = [r for r in ([p for p in run if p not in gone] for run in self.runs) if r]
+        self._rebuild_cells()
+        self._publish(force=True)
+        self._save()
 
-    def _publish(self) -> None:
-        if self.frame is None or not self.cells:
+    def _publish_costmap(self) -> None:
+        # /map's geometry exactly, or a StaticLayer would resize the costmap
+        m = self.static_map
+        if self.costmap_pub is None or m is None:
+            return
+        self._costmap_dirty = False
+        info = m.info
+        res = info.resolution
+        ox, oy = info.origin.position.x, info.origin.position.y
+        cells = {}
+        if self.frame == m.header.frame_id:
+            for (x, y, side, rx, ry, rth) in self.pts:
+                if self.explain_tol > 0.0 and arc_explained(
+                        rx, ry, rth, side, info, m.data, self.bumper_r, self.explain_tol):
+                    continue
+                key = (int(math.floor((x - ox) / res)), int(math.floor((y - oy) / res)))
+                cells[key] = cells.get(key, 0) + 1
+        kept = [k for k, n in cells.items() if n >= self.min_hits]
+        grid = OccupancyGrid()
+        grid.header.frame_id = m.header.frame_id
+        grid.header.stamp = self.get_clock().now().to_msg()
+        grid.info = info
+        grid.data = costmap_data(kept, info, max(0, int(round(self.disc_r / res))))
+        self.costmap_pub.publish(grid)
+        if len(kept) != self._unexplained_n:
+            self._unexplained_n = len(kept)
+            self.get_logger().info(
+                'bump_map: %d contacts; %d map cells of them not explained by the map'
+                % (len(self.pts), len(kept)))
+
+    def _publish(self, force=False) -> None:
+        # force: also when the last contact was just forgotten
+        if self.frame is None or not (self.cells or force):
             return
         self._publish_grid()
         self._publish_markers()
-        self._publish_cloud()
 
     def _publish_grid(self) -> None:
-        xs = [ix for ix, _ in self.cells]
-        ys = [iy for _, iy in self.cells]
+        xs = [ix for ix, _ in self.cells] or [0]
+        ys = [iy for _, iy in self.cells] or [0]
         margin = 2
         minx, maxx = min(xs) - margin, max(xs) + margin
         miny, maxy = min(ys) - margin, max(ys) + margin
@@ -480,35 +605,6 @@ class BumpMap(Node):
         grid.info.origin.orientation.w = 1.0
         grid.data = data
         self.grid_pub.publish(grid)
-
-    def _publish_cloud(self) -> None:
-        if self.cloud_pub is None:
-            return
-        kept = self.cells
-        m = self.static_map
-        if self.map_margin > 0.0 and m is not None \
-                and m.header.frame_id == self.frame:
-            kept = {k: n for k, n in self.cells.items() if not explained_by_map(
-                (k[0] + 0.5) * self.res, (k[1] + 0.5) * self.res,
-                m.info, m.data, self.map_margin)}
-        cells = disc_cells(kept, self.min_hits,
-                           max(0, int(round(self.disc_r / self.res))))
-        cloud = PointCloud2()
-        cloud.header.frame_id = self.frame
-        cloud.header.stamp = self.get_clock().now().to_msg()
-        cloud.height = 1
-        cloud.width = len(cells)
-        cloud.fields = [
-            PointField(name=n, offset=4 * i, datatype=PointField.FLOAT32, count=1)
-            for i, n in enumerate(('x', 'y', 'z'))]
-        cloud.is_bigendian = False
-        cloud.point_step = 12
-        cloud.row_step = 12 * len(cells)
-        cloud.is_dense = True
-        # z 5 cm: inside any costmap's obstacle height band
-        cloud.data = pack_xyz(
-            ((ix + 0.5) * self.res, (iy + 0.5) * self.res, 0.05) for ix, iy in cells)
-        self.cloud_pub.publish(cloud)
 
     def _marker(self, mid, mtype, scale) -> Marker:
         m = Marker()
@@ -532,7 +628,7 @@ class BumpMap(Node):
                 walls.points.append(
                     Point(x=run[i + 1][0], y=run[i + 1][1], z=0.05))
         pts = self._marker(1, Marker.POINTS, 0.04)
-        for (x, y, side) in self.pts:
+        for (x, y, side, *_pose) in self.pts:
             pts.points.append(Point(x=x, y=y, z=0.05))
             r, g, b = SIDE_COLOR[side]
             pts.colors.append(ColorRGBA(r=r, g=g, b=b, a=1.0))

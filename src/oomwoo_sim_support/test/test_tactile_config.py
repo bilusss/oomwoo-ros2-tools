@@ -17,7 +17,7 @@ import os
 from pathlib import Path
 
 from ament_index_python.packages import get_package_share_directory
-from oomwoo_sim_support.tactile_config import build_tactile_overlay, LAYER, POINTS_TOPIC
+from oomwoo_sim_support.tactile_config import build_tactile_overlay, COSTMAP_TOPIC, LAYER
 import pytest
 import yaml
 
@@ -37,8 +37,10 @@ def test_the_global_costmap_gets_the_layer_just_before_inflation(tmp_path):
     i = old.index('inflation_layer')
     assert new == old[:i] + [LAYER] + old[i:]
     layer = nav['global_costmap']['global_costmap']['ros__parameters'][LAYER]
-    assert layer['bump']['topic'] == POINTS_TOPIC
-    assert layer['bump']['marking'] and not layer['bump']['clearing']
+    assert layer['plugin'] == 'nav2_costmap_2d::StaticLayer'
+    assert layer['map_topic'] == COSTMAP_TOPIC
+    # adds cost only, and takes the latched grid
+    assert layer['use_maximum'] and layer['map_subscribe_transient_local']
 
 
 def test_nothing_else_changes(tmp_path):

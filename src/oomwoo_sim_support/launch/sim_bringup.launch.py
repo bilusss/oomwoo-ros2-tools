@@ -82,9 +82,10 @@ def generate_launch_description() -> LaunchDescription:
         DeclareLaunchArgument('nav2_params_file', default_value=nav2_params_default),
         # Disabled by default: no virtual wall without an explicit mask path.
         DeclareLaunchArgument('keepout_mask', default_value=''),
-        # tactile:=true starts bump_map (oomwoo_clean) and adds its contacts to
-        # both Nav2 costmaps (oomwoo_sim_support/tactile_config.py): what the
-        # bumpers found is an obstacle from then on. Off by default.
+        # tactile:=true starts bump_map (oomwoo_clean) and adds the contacts the
+        # map does not explain to the Nav2 global costmap
+        # (oomwoo_sim_support/tactile_config.py): what the bumpers found is an
+        # obstacle until the robot drives through the spot. Off by default.
         DeclareLaunchArgument('tactile', default_value='false'),
         # with tactile:=true, a file to keep the contacts in across runs
         # (bump_map map_file): the next run of the same map starts with them
@@ -194,9 +195,10 @@ def generate_launch_description() -> LaunchDescription:
             keepout_actions.append(Node(
                 package='oomwoo_clean', executable='bump_map', name='bump_map',
                 output='screen', parameters=[{
-                    'use_sim_time': True, 'publish_points': True,
-                    # brushes against what the map has are not new obstacles
-                    'points_map_margin': 0.10,
+                    'use_sim_time': True, 'publish_costmap': True,
+                    # where the bumper is, and forget what the robot drove
+                    # through (a pushed shoe, a misplaced estimate)
+                    'place_along': 'heading', 'clear_radius': 0.06,
                     'map_file': LaunchConfiguration('tactile_map', default='')}]))
 
             def cleanup_tactile(context):

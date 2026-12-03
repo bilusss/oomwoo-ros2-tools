@@ -360,33 +360,29 @@ def _bump_map_stub(frame='map'):
 
     from oomwoo_coverage.coverage_planner_node import CoveragePlanner
 
-    info = SimpleNamespace(width=20, height=20, resolution=0.05, origin=SimpleNamespace(
-        position=SimpleNamespace(x=0.0, y=0.0)))
-    explained = np.zeros((20, 20), dtype=bool)
-    explained[:, :4] = True                       # a wall at x < 0.2 m, grown
     logs = []
-    me = SimpleNamespace(
-        global_frame='map', map_msg=SimpleNamespace(info=info), explained=explained,
-        bump_pts=np.zeros((0, 2)), _bump_raw=np.zeros((0, 2)),
-        get_logger=lambda: SimpleNamespace(info=logs.append))
-    me._unexplained = MethodType(CoveragePlanner._unexplained, me)
+    me = SimpleNamespace(global_frame='map', bump_pts=np.zeros((0, 2)),
+                         get_logger=lambda: SimpleNamespace(info=logs.append))
     cb = MethodType(CoveragePlanner._on_bump_map, me)
     grid = SimpleNamespace(
         header=SimpleNamespace(frame_id=frame),
         info=SimpleNamespace(width=20, height=20, resolution=0.05, origin=SimpleNamespace(
             position=SimpleNamespace(x=0.0, y=0.0))),
-        data=[-1] * 400)
-    grid.data[5 * 20 + 2] = 100                   # (0.125, 0.275): on the wall's margin
-    grid.data[5 * 20 + 12] = 100                  # (0.625, 0.275): in the open
+        data=[0] * 400)
+    grid.data[5 * 20 + 12] = 100                  # (0.625, 0.275)
+    grid.data[5 * 20 + 13] = 100                  # (0.675, 0.275)
     return me, cb, grid, logs
 
 
-def test_bump_map_keeps_only_contacts_the_map_does_not_explain():
+def test_bump_costmap_cells_are_the_contacts_and_leave_with_them():
     me, cb, grid, logs = _bump_map_stub()
     cb(grid)
-    assert len(me._bump_raw) == 2
-    assert me.bump_pts.shape == (1, 2) and np.allclose(me.bump_pts[0], (0.625, 0.275))
+    assert me.bump_pts.shape == (2, 2) and np.allclose(me.bump_pts[0], (0.625, 0.275))
     assert logs
+    # bump_map forgot them (the robot drove through): the planner does too
+    grid.data = [0] * 400
+    cb(grid)
+    assert len(me.bump_pts) == 0
 
 
 def test_bump_map_in_another_frame_is_ignored():

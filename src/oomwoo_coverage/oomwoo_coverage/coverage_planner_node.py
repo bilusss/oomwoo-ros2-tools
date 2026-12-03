@@ -26,8 +26,8 @@ Interfaces (as actually wired):
   subscribes  keepout_filter_mask nav_msgs/OccupancyGrid (optional, latched)
   subscribes  coverage_ratio    std_msgs/Float32   (EXTERNAL coverage estimate)
   subscribes  covered_grid      nav_msgs/OccupancyGrid  (EXTERNAL covered cells)
-  subscribes  bump_map          nav_msgs/OccupancyGrid  (optional, use_bump_map;
-                                                         bump_map's contacts)
+  subscribes  bump_map/costmap  nav_msgs/OccupancyGrid  (optional, use_bump_map;
+                                                         bump_map's new obstacles)
   action clnt navigate_to_pose  nav2_msgs/NavigateToPose (one goal per waypoint)
   publishes   ~/cleaning_active std_msgs/Bool           (latched; False = done)
 
@@ -240,29 +240,25 @@ class CoveragePlanner(Node):
         self.escapes_done = 0
 
         # Tactile obstacles (use_bump_map, off by default): bump_map
-        # (oomwoo_clean) publishes every bumper contact on /bump_map. A contact
-        # within bump_map_margin of the map's obstacles (or unknown space) is
-        # a brush against something the map already has, which this
-        # contact-tolerant robot is meant to do; the others are obstacles the
+        # (oomwoo_clean) publishes on bump_map/costmap the bumper contacts the
+        # map does not explain, each grown to a disc (0.10 m): obstacles the
         # LiDAR map does not show (a box below the scan plane, the front of a
-        # stand the scan sees through, a toy). A waypoint or gap-fill target
-        # closer than bump_clearance to one is skipped, and a reactive pass
-        # that would take the robot that close to one goes to Nav2 instead,
-        # whose global costmap marks the same contacts when the bump layer is
-        # on. Without this the robot drives into the same spot again on every
-        # later pass, transit or gap-fill that crosses it.
+        # stand the scan sees through, a toy). Brushes against what the map
+        # has, which this contact-tolerant robot is meant to make, are not in
+        # it, and a contact the robot later drives through leaves it. The same
+        # grid is the Nav2 global costmap's bump layer. A waypoint or gap-fill
+        # target closer than bump_clearance to one of its cells is skipped,
+        # and a reactive pass that would take the robot that close goes to
+        # Nav2 instead. Without this the robot drives into the same spot again
+        # on every later pass, transit or gap-fill that crosses it.
         self.declare_parameter('use_bump_map', False)
-        # m: a robot centre this close to a contact touches it again (true
-        # radius 0.1745); matches the costmap's keep-out around a contact
-        # (bump_map's 0.10 m disc plus the sim's 0.10 m inflation)
-        self.declare_parameter('bump_clearance', 0.20)
-        self.declare_parameter('bump_map_margin', 0.10)      # m
+        # m from a bump costmap cell: with bump_map's 0.10 m disc a robot
+        # centre stays 0.20 m from the contact (true radius 0.1745), as the
+        # costmap's keep-out does (the disc plus the sim's 0.10 m inflation)
+        self.declare_parameter('bump_clearance', 0.10)
         self.use_bump_map = self.get_parameter('use_bump_map').value
         self.bump_clearance = self.get_parameter('bump_clearance').value
-        self.bump_map_margin = self.get_parameter('bump_map_margin').value
-        self.bump_pts = np.zeros((0, 2))    # contacts the map does not explain
-        self._bump_raw = np.zeros((0, 2))   # all of bump_map's contacts
-        self.explained = None               # map cells near obstacles/unknown
+        self.bump_pts = np.zeros((0, 2))    # bump costmap cells (centres)
 
         # --- ROS plumbing -------------------------------------------------
         # Coverage % comes from the coverage_meter (ground-truth based), so this
@@ -302,7 +298,7 @@ class CoveragePlanner(Node):
         self.create_subscription(Contacts, 'bumper_right/contact', self._bump_right_cb, 10)
         if self.use_bump_map:
             self.create_subscription(
-                OccupancyGrid, 'bump_map', self._on_bump_map, latched_qos())
+                OccupancyGrid, 'bump_map/costmap', self._on_bump_map, latched_qos())
         self.nav_client = ActionClient(
             self, NavigateToPose, 'navigate_to_pose')
 
@@ -355,9 +351,6 @@ class CoveragePlanner(Node):
             free &= ~self.keepout
 
         self.free_mask = free
-        # a contact in here is a brush against what the map already has
-        self.explained = _dilate(
-            obstacle | unknown, int(round(self.bump_map_margin / info.resolution)))
         self.total_free_cells = int(free.sum())
 
     def _on_ratio(self, msg: Float32) -> None:
@@ -380,35 +373,17 @@ class CoveragePlanner(Node):
             msg.info.height, msg.info.width)
 
     def _on_bump_map(self, msg: OccupancyGrid) -> None:
-        # bump_map starts in odom until localization is up, then rebases into
-        # map: only a map-frame grid lines up with the waypoints
+        # bump_map draws its grid in /map's frame; anything else would not
+        # line up with the waypoints
         if msg.header.frame_id != self.global_frame:
             return
-        raw = _grid_points(msg)
-        pts = self._unexplained(raw)
-        if len(raw) != len(self._bump_raw):
-            self.get_logger().info(
-                f'bump map: {len(raw)} contact cells, {len(pts)} of them away '
-                f"from the map's obstacles")
-        self._bump_raw = raw
+        pts = _grid_points(msg)
+        if len(pts) != len(self.bump_pts):
+            self.get_logger().info(f'bump costmap: {len(pts)} cells')
         self.bump_pts = pts
 
-    def _unexplained(self, pts: np.ndarray) -> np.ndarray:
-        """Return the contacts that do not lie next to an obstacle on the map."""
-        if self.explained is None or self.map_msg is None or len(pts) == 0:
-            return pts
-        info = self.map_msg.info
-        res = info.resolution
-        h, w = self.explained.shape
-        cx = np.floor((pts[:, 0] - info.origin.position.x) / res).astype(int)
-        cy = np.floor((pts[:, 1] - info.origin.position.y) / res).astype(int)
-        inside = (cx >= 0) & (cx < w) & (cy >= 0) & (cy < h)
-        keep = np.ones(len(pts), dtype=bool)
-        keep[inside] = ~self.explained[cy[inside], cx[inside]]
-        return pts[keep]
-
     def _near_bump(self, x: float, y: float) -> bool:
-        """Return True when (x, y) is closer than bump_clearance to a contact."""
+        """Return True when (x, y) is closer than bump_clearance to a bump costmap cell."""
         return _min_dist_to_segment(self.bump_pts, (x, y), (x, y)) < self.bump_clearance
 
     def _in_wedge_zone(self, pose) -> bool:

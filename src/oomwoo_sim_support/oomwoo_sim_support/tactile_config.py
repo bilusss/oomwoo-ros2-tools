@@ -16,14 +16,16 @@
 Opt-in tactile obstacle layer for the simulator's Nav2 costmaps.
 
 The LiDAR map misses what the bumpers find: a lamp base, a chair rail, the
-front of a TV stand the scan sees through. bump_map (oomwoo_clean) turns
-bumper contacts into /bump_map/points; this adds a marking-only ObstacleLayer
-on that cloud to the global costmap, just before its inflation layer, so the
-costmap's own inflation also grows the contacts and every Nav2 plan after the
-first touch goes around the spot. Only the global costmap: the sim's
-controller does not check collisions, and in the rolling odom-frame local
-costmap a contact that nothing clears would be copied again at every AMCL
-correction. Writes a NEW params file; the source is never modified.
+front of a TV stand the scan sees through. bump_map (oomwoo_clean) draws the
+contacts the map does not explain into /bump_map/costmap, a grid with /map's
+geometry; this adds a StaticLayer on that grid to the global costmap, just
+before its inflation layer, so the costmap's own inflation also grows the
+contacts and every Nav2 plan after the first touch goes around the spot. A
+StaticLayer, not a marking ObstacleLayer, because a contact can go again: when
+the robot drives through the spot (a pushed shoe, a misplaced estimate),
+bump_map sends the grid without it. use_maximum: the layer only adds cost.
+Only the global costmap: the sim's controller does not check collisions.
+Writes a NEW params file; the source is never modified.
 """
 from __future__ import annotations
 
@@ -31,34 +33,22 @@ from pathlib import Path
 
 import yaml
 
-POINTS_TOPIC = '/bump_map/points'
+COSTMAP_TOPIC = '/bump_map/costmap'
 LAYER = 'bump_layer'
 
 
 def tactile_layer() -> dict:
-    """Return the ObstacleLayer parameters for the bump cloud."""
+    """Return the StaticLayer parameters for bump_map's costmap grid."""
     return {
-        'plugin': 'nav2_costmap_2d::ObstacleLayer',
+        'plugin': 'nav2_costmap_2d::StaticLayer',
         'enabled': True,
-        'observation_sources': 'bump',
-        'bump': {
-            'topic': POINTS_TOPIC,
-            'data_type': 'PointCloud2',
-            'marking': True,
-            # nothing clears a contact: the LiDAR sees open floor there,
-            # which is the whole point
-            'clearing': False,
-            'min_obstacle_height': 0.0,
-            'max_obstacle_height': 2.0,
-            # the cloud is in the map frame, so the "sensor" sits at the map
-            # origin: the range must cover the whole map
-            'obstacle_max_range': 100.0,
-            'obstacle_min_range': 0.0,
-            # the cloud is published at 2 Hz once there is a contact, and not
-            # at all before: never a stale-sensor error
-            'expected_update_rate': 0.0,
-            'observation_persistence': 0.0,
-        },
+        'map_topic': COSTMAP_TOPIC,
+        # bump_map latches the grid and sends it whole on every change
+        'map_subscribe_transient_local': True,
+        'subscribe_to_updates': False,
+        # never lower what the map and the other layers put there
+        'use_maximum': True,
+        'trinary_costmap': True,
     }
 
 
