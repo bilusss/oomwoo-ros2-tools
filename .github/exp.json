@@ -1,42 +1,78 @@
 {
-  "name": "m22gh2",
+  "name": "sd1",
   "kit_ref": "m11",
   "arms": [
     {
       "inst": "1",
-      "ref": "coverage-row-lattice",
-      "args": "row_overlap:=0.1"
+      "ref": "7ca8ef54599569b4abfc4f7fa67e8d0f2e89e051",
+      "args": ""
     },
     {
       "inst": "2",
-      "ref": "7ca8ef54599569b4abfc4f7fa67e8d0f2e89e051",
-      "args": ""
+      "ref": "tactile-obstacle-layer",
+      "args": "tactile:=true"
     }
   ],
   "cases": [
     {
-      "label": "lr_reactive",
-      "world": "living_room",
+      "label": "a9a72d277_r",
+      "world": "sd:sd_9a72d277",
       "executor": "reactive",
-      "runs": 12
+      "runs": 1
     },
     {
-      "label": "lr_nav2",
-      "world": "living_room",
-      "executor": "nav2",
-      "runs": 8
-    },
-    {
-      "label": "tr_reactive",
-      "world": "test_room",
+      "label": "ad41feb2e_r",
+      "world": "sd:sd_d41feb2e",
       "executor": "reactive",
-      "runs": 4
+      "runs": 1
     },
     {
-      "label": "tr_nav2",
-      "world": "test_room",
-      "executor": "nav2",
-      "runs": 4
+      "label": "a4622525a_r",
+      "world": "sd:sd_4622525a",
+      "executor": "reactive",
+      "runs": 1
+    },
+    {
+      "label": "a01e6ff14_r",
+      "world": "sd:sd_01e6ff14",
+      "executor": "reactive",
+      "runs": 1
+    },
+    {
+      "label": "ac75a7f14_r",
+      "world": "sd:sd_c75a7f14",
+      "executor": "reactive",
+      "runs": 1
+    },
+    {
+      "label": "a4a785828_r",
+      "world": "sd:sd_4a785828",
+      "executor": "reactive",
+      "runs": 1
+    },
+    {
+      "label": "a9f259b03_r",
+      "world": "sd:sd_9f259b03",
+      "executor": "reactive",
+      "runs": 1
+    },
+    {
+      "label": "a43f2fe58_r",
+      "world": "sd:sd_43f2fe58",
+      "executor": "reactive",
+      "runs": 1
+    },
+    {
+      "label": "aac7ce973_r",
+      "world": "sd:sd_ac7ce973",
+      "executor": "reactive",
+      "runs": 1
+    },
+    {
+      "label": "af9cb46b7_r",
+      "world": "sd:sd_f9cb46b7",
+      "executor": "reactive",
+      "runs": 1
     }
   ]
 }
