@@ -393,3 +393,25 @@ def test_bump_map_in_another_frame_is_ignored():
     me, cb, grid, _ = _bump_map_stub(frame='odom')
     cb(grid)
     assert len(me.bump_pts) == 0
+
+
+def test_the_escape_budget_counts_per_window_and_refills():
+    from collections import deque
+    from types import MethodType
+
+    from oomwoo_coverage.coverage_planner_node import CoveragePlanner
+    from rclpy.time import Time
+
+    now = [Time(seconds=1000)]
+    me = SimpleNamespace(escape_window_sec=600.0, max_escapes=2, escapes_done=0,
+                         _escape_times=deque(),
+                         get_clock=lambda: SimpleNamespace(now=lambda: now[0]))
+    left = MethodType(CoveragePlanner._escape_budget_left, me)
+    assert left()
+    me._escape_times.extend([Time(seconds=900), Time(seconds=950)])
+    me.escapes_done = 2
+    assert not left()                       # two in the last 600 s
+    now[0] = Time(seconds=1520)             # the first one is older than 600 s now
+    assert left() and len(me._escape_times) == 1
+    me.escape_window_sec = 0.0              # the whole run, as before: 2 of 2 used
+    assert not left()
