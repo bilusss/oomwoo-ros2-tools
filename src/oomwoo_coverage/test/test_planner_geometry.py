@@ -316,10 +316,32 @@ def test_waypoint_near_a_contact_is_skipped():
     near.pose.position.x, far.pose.position.x = 0.1, 1.0
     me = SimpleNamespace(cached_poses=[near, far], bump_pts=np.array([[0.0, 0.0]]),
                          bump_clearance=0.15, _covered_at=lambda p: False,
-                         _in_wedge_zone=lambda p: False)
+                         _in_wedge_zone=lambda p: False, bump_touched=np.zeros((0, 2)),
+                         bump_touched_clearance=0.20)
     me._near_bump = MethodType(CoveragePlanner._near_bump, me)
     skip = MethodType(CoveragePlanner._skip_waypoint, me)
     assert skip(0) and not skip(1)
+    # a contact the map explains (not in the costmap) still keeps waypoints off
+    me.bump_pts = np.zeros((0, 2))
+    me.bump_touched = np.array([[0.95, 0.1]])
+    assert not skip(0) and skip(1)
+
+
+def test_every_contact_in_map_frame_keeps_waypoints_off():
+    from types import MethodType
+
+    from oomwoo_coverage.coverage_planner_node import CoveragePlanner
+
+    me = SimpleNamespace(global_frame='map', bump_touched=np.zeros((0, 2)))
+    cb = MethodType(CoveragePlanner._on_bump_touched, me)
+    info = SimpleNamespace(width=4, height=2, resolution=0.05, origin=SimpleNamespace(
+        position=SimpleNamespace(x=0.0, y=0.0)))
+    cb(SimpleNamespace(header=SimpleNamespace(frame_id='odom'), info=info,
+                       data=[100, -1, -1, -1, -1, -1, -1, -1]))
+    assert len(me.bump_touched) == 0                # odom: before localization
+    cb(SimpleNamespace(header=SimpleNamespace(frame_id='map'), info=info,
+                       data=[100, -1, -1, -1, -1, -1, -1, 100]))
+    assert np.allclose(me.bump_touched, [[0.025, 0.025], [0.175, 0.075]])
 
 
 def test_a_leg_toward_a_contact_approaches_it_one_leaving_it_does_not():

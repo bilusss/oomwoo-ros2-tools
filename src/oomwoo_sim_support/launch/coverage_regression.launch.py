@@ -144,6 +144,7 @@ def generate_launch_description() -> LaunchDescription:
                     ('coverage_ratio', '/coverage_meter/ratio'),
                     ('covered_grid', '/coverage_meter/covered_grid'),
                     ('bump_map/costmap', '/bump_map/costmap'),
+                    ('bump_map', '/bump_map'),
                     ('navigate_to_pose', '/navigate_to_pose')])
 
     # No fixed timers: the meter self-gates on /map + /ground_truth, and the

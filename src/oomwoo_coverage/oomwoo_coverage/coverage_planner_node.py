@@ -28,6 +28,8 @@ Interfaces (as actually wired):
   subscribes  covered_grid      nav_msgs/OccupancyGrid  (EXTERNAL covered cells)
   subscribes  bump_map/costmap  nav_msgs/OccupancyGrid  (optional, use_bump_map;
                                                          bump_map's new obstacles)
+  subscribes  bump_map          nav_msgs/OccupancyGrid  (optional, use_bump_map;
+                                                         every contact)
   action clnt navigate_to_pose  nav2_msgs/NavigateToPose (one goal per waypoint)
   publishes   ~/cleaning_active std_msgs/Bool           (latched; False = done)
 
@@ -261,9 +263,20 @@ class CoveragePlanner(Node):
         # contact in every direction (0.23 m along the grid axes); the robot's
         # true radius is 0.1745 m
         self.declare_parameter('bump_clearance', BUMP_CLEARANCE)
+        # Every contact, those the map explains too (bump_map's own /bump_map
+        # grid): a waypoint or gap-fill target this close (m) to one is skipped
+        # as well. The robot bumped there; sending it back mostly bumps it
+        # again (in the furnished apartments: at walls and among dining chairs,
+        # until the escape budget is spent and it stays pressed to a wall).
+        # Not for Nav2 or the reactive handover: a brushed wall is no new
+        # obstacle, and a passage between two brushed jambs stays open.
+        # 0 = only the costmap's contacts.
+        self.declare_parameter('bump_touched_clearance', 0.20)
         self.use_bump_map = self.get_parameter('use_bump_map').value
         self.bump_clearance = self.get_parameter('bump_clearance').value
+        self.bump_touched_clearance = self.get_parameter('bump_touched_clearance').value
         self.bump_pts = np.zeros((0, 2))    # bump costmap cells (centres)
+        self.bump_touched = np.zeros((0, 2))    # every contact cell (centres)
 
         # --- ROS plumbing -------------------------------------------------
         # Coverage % comes from the coverage_meter (ground-truth based), so this
@@ -304,6 +317,9 @@ class CoveragePlanner(Node):
         if self.use_bump_map:
             self.create_subscription(
                 OccupancyGrid, 'bump_map/costmap', self._on_bump_map, latched_qos())
+            if self.bump_touched_clearance > 0.0:
+                self.create_subscription(
+                    OccupancyGrid, 'bump_map', self._on_bump_touched, latched_qos())
         self.nav_client = ActionClient(
             self, NavigateToPose, 'navigate_to_pose')
 
@@ -387,9 +403,17 @@ class CoveragePlanner(Node):
             self.get_logger().info(f'bump costmap: {len(pts)} cells')
         self.bump_pts = pts
 
+    def _on_bump_touched(self, msg: OccupancyGrid) -> None:
+        # bump_map's full grid: in odom until localization is up, then in map
+        if msg.header.frame_id != self.global_frame:
+            return
+        self.bump_touched = _grid_points(msg)
+
     def _near_bump(self, x: float, y: float) -> bool:
-        """Return True when (x, y) is closer than bump_clearance to a bump costmap cell."""
-        return _min_dist_to_segment(self.bump_pts, (x, y), (x, y)) < self.bump_clearance
+        """Return True when (x, y) is too close to a costmap cell or to any contact at all."""
+        p = (x, y)
+        return (_min_dist_to_segment(self.bump_pts, p, p) < self.bump_clearance
+                or _min_dist_to_segment(self.bump_touched, p, p) < self.bump_touched_clearance)
 
     def _in_wedge_zone(self, pose) -> bool:
         """Return True when a waypoint falls inside a recorded wedge pocket."""
