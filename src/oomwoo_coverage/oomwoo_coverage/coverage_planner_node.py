@@ -40,6 +40,7 @@ planner under test consumes the same grid the grader scores with, so the
 sim pass certifies the sweep + the harness loop, not a standalone estimator.
 """
 
+from collections import deque
 from typing import List, Optional
 
 from geometry_msgs.msg import PoseStamped, PoseWithCovarianceStamped, Twist
@@ -232,10 +233,17 @@ class CoveragePlanner(Node):
         # can't physically escape can still plateau the run (living_room does).
         self.declare_parameter('wedge_avoid_radius', 0.45)   # m, no-go radius
         self.declare_parameter('max_escapes', 25)            # per-run safety cap
+        # s: with > 0 the cap counts only the escapes of the last
+        # escape_window_sec, so a long run in a big furnished home does not
+        # lose its last way out once 25 are used, while a loop (many escapes
+        # in a short time) is still stopped. 0 = the whole run.
+        self.declare_parameter('escape_window_sec', 0.0)
         self.wedge_avoid_radius = self.get_parameter('wedge_avoid_radius').value
         self.max_escapes = self.get_parameter('max_escapes').value
+        self.escape_window_sec = self.get_parameter('escape_window_sec').value
         self.wedge_zones = []        # [(x, y, r), ...] world-frame no-go pockets
         self.escapes_done = 0
+        self._escape_times = deque()     # when the escapes in the window fired
 
         # --- ROS plumbing -------------------------------------------------
         # Coverage % comes from the coverage_meter (ground-truth based), so this
@@ -879,8 +887,8 @@ class CoveragePlanner(Node):
         # drove into something and are grinding (with or without an active Nav2
         # goal) — peel off NOW, don't wait for the skip counter (which needs Nav2
         # to give up first, wasting time pressed against the obstacle).
-        if self.escape_until is None and self.escapes_done < self.max_escapes \
-                and self._bumper_held_long():
+        if self.escape_until is None and self._bumper_held_long() \
+                and self._escape_budget_left():
             if self.awaiting and self.goal_handle is not None:
                 self.goal_handle.cancel_goal_async()
             self.awaiting = False
@@ -895,6 +903,7 @@ class CoveragePlanner(Node):
             if zone is not None and not _pt_in_zones(*zone, self.wedge_zones):
                 self.wedge_zones.append((*zone, self.wedge_avoid_radius))
             self.escapes_done += 1
+            self._escape_times.append(self.get_clock().now())
             self._escape_az = self._escape_angular()
             self._bump_left_held_since = None
             self._bump_right_held_since = None
@@ -979,10 +988,12 @@ class CoveragePlanner(Node):
             ty = target.pose.position.y
             if not _pt_in_zones(tx, ty, self.wedge_zones):
                 self.wedge_zones.append((tx, ty, self.wedge_avoid_radius))
+        allowed = self._escape_budget_left()
         self.escapes_done += 1
         # Reverse out — only within the escape budget, so a pathological world
         # can't loop forever (pruning still carries the sweep past it).
-        if self.escapes_done <= self.max_escapes:
+        if allowed:
+            self._escape_times.append(self.get_clock().now())
             self._escape_az = self._escape_angular()
             how = 'reverse' if self._escape_az == 0.0 else \
                 f'reverse+turn {self._escape_az:+.1f} away from bumper'
@@ -992,12 +1003,27 @@ class CoveragePlanner(Node):
                 f'(escape {self.escapes_done}/{self.max_escapes})')
             self.escape_until = self.get_clock().now() \
                 + rclpy.duration.Duration(seconds=self.escape_sec)
+        elif self.escape_window_sec > 0.0:
+            self.get_logger().warn(
+                f'escape budget spent for now ({self.max_escapes} in the last '
+                f'{self.escape_window_sec:.0f} s); pruning pockets and continuing')
+            self.next_send = self.get_clock().now()
         else:
             self.get_logger().warn(
                 'escape budget spent; pruning pockets and continuing '
                 '(no more reverses this run)')
             self.next_send = self.get_clock().now()
         return True
+
+    def _escape_budget_left(self) -> bool:
+        """Return True while an escape may fire: under max_escapes in the window (or the run)."""
+        if self.escape_window_sec <= 0.0:
+            return self.escapes_done < self.max_escapes
+        horizon = self.get_clock().now() - rclpy.duration.Duration(
+            seconds=self.escape_window_sec)
+        while self._escape_times and self._escape_times[0] < horizon:
+            self._escape_times.popleft()
+        return len(self._escape_times) < self.max_escapes
 
     def _stop_pass_cmd(self) -> None:
         """
