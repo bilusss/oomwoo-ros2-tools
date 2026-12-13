@@ -27,12 +27,13 @@ from launch import LaunchDescription
 from launch.actions import (
     DeclareLaunchArgument, IncludeLaunchDescription)
 from launch.launch_description_sources import PythonLaunchDescriptionSource
-from launch.substitutions import LaunchConfiguration
+from launch.substitutions import LaunchConfiguration, PythonExpression
 
 from launch_ros.actions import Node
 from launch_ros.parameter_descriptions import ParameterValue
 
 from oomwoo_sim_support.keepout_config import MASK_TOPIC as KEEPOUT_MASK_TOPIC
+from oomwoo_sim_support.tactile_config import MAP_MARGIN
 
 
 def generate_launch_description() -> LaunchDescription:
@@ -83,6 +84,13 @@ def generate_launch_description() -> LaunchDescription:
         # KeepoutFilter and the coverage planner gets the same mask, so the
         # reactive executor, which drives /cmd_vel past Nav2, also stays out.
         DeclareLaunchArgument('keepout_mask', default_value=''),
+        # tactile:=true (or 1): bump_map records every bumper contact, the
+        # global Nav2 costmap marks them and the planner keeps its waypoints and
+        # reactive passes clear of them (tactile:=false, the default, is the old
+        # run)
+        DeclareLaunchArgument('tactile', default_value='false'),
+        # tactile_map:=<file>: keep the contacts across runs (bump_map map_file)
+        DeclareLaunchArgument('tactile_map', default_value=''),
     ]
     robot_radius = ParameterValue(
         LaunchConfiguration('robot_radius'), value_type=float)
@@ -105,6 +113,8 @@ def generate_launch_description() -> LaunchDescription:
             'robot_model': LaunchConfiguration('robot_model'),
             'gui': LaunchConfiguration('gui'),
             'keepout_mask': LaunchConfiguration('keepout_mask'),
+            'tactile': LaunchConfiguration('tactile'),
+            'tactile_map': LaunchConfiguration('tactile_map'),
         }.items())
 
     coverage_meter = Node(
@@ -136,10 +146,18 @@ def generate_launch_description() -> LaunchDescription:
                          LaunchConfiguration('v_cruise'), value_type=float),
                      'min_transit_len': ParameterValue(
                          LaunchConfiguration('min_transit_len'), value_type=float),
+                     # same spellings as sim_bringup's tactile (true/false/1/0)
+                     'use_bump_map': ParameterValue(PythonExpression(
+                         ["str(__import__('oomwoo_sim_support.tactile_config', "
+                          "fromlist=['parse_flag']).parse_flag('",
+                          LaunchConfiguration('tactile'), "'))"]),
+                         value_type=bool),
+                     'bump_map_margin': MAP_MARGIN,
                      'use_sim_time': True}],
         remappings=[('map', '/map'),
                     ('coverage_ratio', '/coverage_meter/ratio'),
                     ('covered_grid', '/coverage_meter/covered_grid'),
+                    ('bump_map', '/bump_map'),
                     ('navigate_to_pose', '/navigate_to_pose'),
                     ('keepout_filter_mask', KEEPOUT_MASK_TOPIC)])
 
