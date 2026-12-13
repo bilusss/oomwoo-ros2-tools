@@ -25,7 +25,7 @@ from ament_index_python.packages import get_package_share_directory
 
 from launch import LaunchDescription
 from launch.actions import (
-    DeclareLaunchArgument, IncludeLaunchDescription)
+    DeclareLaunchArgument, IncludeLaunchDescription, OpaqueFunction)
 from launch.launch_description_sources import PythonLaunchDescriptionSource
 from launch.substitutions import LaunchConfiguration
 
@@ -33,6 +33,24 @@ from launch_ros.actions import Node
 from launch_ros.parameter_descriptions import ParameterValue
 
 from oomwoo_sim_support.keepout_config import MASK_TOPIC as KEEPOUT_MASK_TOPIC
+
+
+COVERED_SOURCES = ('truth', 'estimate', 'none')
+# a topic nothing publishes: the planner then runs with no covered grid, which
+# is what the robot runtime does today
+NO_COVERED_TOPIC = '/covered_grid_none'
+
+
+def covered_remap(source: str) -> str:
+    """Return the topic the planner's covered_grid is remapped to."""
+    if source == 'truth':
+        return '/coverage_meter/covered_grid'
+    if source == 'estimate':
+        return '/coverage_estimator/covered_grid'
+    if source == 'none':
+        return NO_COVERED_TOPIC
+    raise RuntimeError(
+        f'covered_source must be one of {COVERED_SOURCES}, got {source!r}')
 
 
 def generate_launch_description() -> LaunchDescription:
@@ -83,6 +101,10 @@ def generate_launch_description() -> LaunchDescription:
         # KeepoutFilter and the coverage planner gets the same mask, so the
         # reactive executor, which drives /cmd_vel past Nav2, also stays out.
         DeclareLaunchArgument('keepout_mask', default_value=''),
+        # where the planner's covered_grid comes from: 'truth' = ground-truth
+        # coverage_meter (default), 'estimate' = belief-based coverage_estimator
+        # (what a real robot runs), 'none' = nothing (the robot runtime today)
+        DeclareLaunchArgument('covered_source', default_value='truth'),
     ]
     robot_radius = ParameterValue(
         LaunchConfiguration('robot_radius'), value_type=float)
@@ -121,27 +143,42 @@ def generate_launch_description() -> LaunchDescription:
     # ~6% (the old 0.05 included) rounds to one full 0.40 m swath. Real overlap
     # (0.10 -> 0.35 m) closes seams left by ~1-3 cm localization error, but the
     # meter scores efficiency against the full swath, so it costs ~12% here.
-    coverage_planner = Node(
-        package='oomwoo_coverage', executable='coverage_planner', output='screen',
-        parameters=[{'cleaning_radius': cleaning_radius, 'robot_radius': robot_radius,
-                     'coverage_target': coverage_target, 'row_overlap': 0.0, 'max_retries': 1,
-                     'contact_aware_escape': ParameterValue(
-                         LaunchConfiguration('contact_aware'), value_type=bool),
-                     'row_substep_m': ParameterValue(
-                         LaunchConfiguration('row_substep'), value_type=float),
-                     'long_axis_sweep': ParameterValue(
-                         LaunchConfiguration('long_axis'), value_type=bool),
-                     'executor': LaunchConfiguration('executor'),
-                     'v_cruise': ParameterValue(
-                         LaunchConfiguration('v_cruise'), value_type=float),
-                     'min_transit_len': ParameterValue(
-                         LaunchConfiguration('min_transit_len'), value_type=float),
-                     'use_sim_time': True}],
-        remappings=[('map', '/map'),
-                    ('coverage_ratio', '/coverage_meter/ratio'),
-                    ('covered_grid', '/coverage_meter/covered_grid'),
-                    ('navigate_to_pose', '/navigate_to_pose'),
-                    ('keepout_filter_mask', KEEPOUT_MASK_TOPIC)])
+    def planner_nodes(context):
+        source = LaunchConfiguration('covered_source').perform(context)
+        covered_topic = covered_remap(source)
+        nodes = [coverage_planner_node(covered_topic)]
+        if source == 'estimate':
+            nodes.append(Node(
+                package='oomwoo_coverage', executable='coverage_estimator',
+                output='screen',
+                parameters=[{'cleaning_radius': cleaning_radius,
+                             'use_sim_time': True}],
+                remappings=[('map', '/map'),
+                            ('cleaning_active', '/coverage_planner/cleaning_active')]))
+        return nodes
+
+    def coverage_planner_node(covered_topic):
+        return Node(
+            package='oomwoo_coverage', executable='coverage_planner', output='screen',
+            parameters=[{'cleaning_radius': cleaning_radius, 'robot_radius': robot_radius,
+                         'coverage_target': coverage_target, 'row_overlap': 0.0, 'max_retries': 1,
+                         'contact_aware_escape': ParameterValue(
+                             LaunchConfiguration('contact_aware'), value_type=bool),
+                         'row_substep_m': ParameterValue(
+                             LaunchConfiguration('row_substep'), value_type=float),
+                         'long_axis_sweep': ParameterValue(
+                             LaunchConfiguration('long_axis'), value_type=bool),
+                         'executor': LaunchConfiguration('executor'),
+                         'v_cruise': ParameterValue(
+                             LaunchConfiguration('v_cruise'), value_type=float),
+                         'min_transit_len': ParameterValue(
+                             LaunchConfiguration('min_transit_len'), value_type=float),
+                         'use_sim_time': True}],
+            remappings=[('map', '/map'),
+                        ('coverage_ratio', '/coverage_meter/ratio'),
+                        ('covered_grid', covered_topic),
+                        ('navigate_to_pose', '/navigate_to_pose'),
+                        ('keepout_filter_mask', KEEPOUT_MASK_TOPIC)])
 
     # No fixed timers: the meter self-gates on /map + /ground_truth, and the
     # planner self-gates on /amcl_pose + the Nav2 action server (retrying until
@@ -150,5 +187,5 @@ def generate_launch_description() -> LaunchDescription:
     return LaunchDescription(reg_args + [
         base,
         coverage_meter,
-        coverage_planner,
+        OpaqueFunction(function=planner_nodes),
     ])
