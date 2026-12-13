@@ -1,0 +1,25 @@
+{
+  "name": "tac4seq",
+  "kit_ref": "m11",
+  "arms": [
+    {
+      "inst": "1",
+      "ref": "f6582ee96e64245663f25325052e34ed7107d2c1",
+      "args": "tactile:=true tactile_map:=/out/tactile.json"
+    },
+    {
+      "inst": "2",
+      "ref": "f6582ee96e64245663f25325052e34ed7107d2c1",
+      "args": "tactile:=true"
+    }
+  ],
+  "cases": [
+    {
+      "label": "tl_reactive",
+      "world": "test_room_low",
+      "executor": "reactive",
+      "runs": 4,
+      "seq": 5
+    }
+  ]
+}
