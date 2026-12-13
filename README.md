@@ -109,8 +109,11 @@ Pose Estimate is needed; keep the sim spawn pose and `nav.launch.py`'s
 The nav and cleaning commands are robot-agnostic; only command 1 changes between
 sim and a real robot. On a real robot, pass `auto_localize:=false` (its pose is
 unknown — seed it with RViz's **2D Pose Estimate**) and leave `coverage` off:
-coverage marking is ground-truth based, so it works in sim only (a real robot
-needs a belief-based estimator, not built yet).
+coverage marking is ground-truth based, so it works in sim only. A real robot
+gets its covered grid from the belief-based `coverage_estimator` instead (AMCL
+pose via TF + cleaning-disk stamping, `ros2 run oomwoo_coverage
+coverage_estimator`, remap the planner's `covered_grid` to
+`/coverage_estimator/covered_grid`); it is not yet in the robot runtime launch.
 
 **Debugging with perfect localization.** The sim's odometry is noise-free, so
 you can take AMCL (and any map/scan mismatch) out of the picture entirely:

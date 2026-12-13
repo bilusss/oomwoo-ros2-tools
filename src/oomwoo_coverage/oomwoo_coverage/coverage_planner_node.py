@@ -25,15 +25,17 @@ Interfaces (as actually wired):
   subscribes  map               nav_msgs/OccupancyGrid   (transient_local)
   subscribes  keepout_filter_mask nav_msgs/OccupancyGrid (optional, latched)
   subscribes  coverage_ratio    std_msgs/Float32   (EXTERNAL coverage estimate)
-  subscribes  covered_grid      nav_msgs/OccupancyGrid  (EXTERNAL covered cells)
+  subscribes  covered_grid      nav_msgs/OccupancyGrid  (EXTERNAL covered cells;
+                                      coverage_estimator provides it from
+                                      localization on a real robot)
   action clnt navigate_to_pose  nav2_msgs/NavigateToPose (one goal per waypoint)
   publishes   ~/cleaning_active std_msgs/Bool           (latched; False = done)
 
 Coverage feedback is EXTERNAL by design and must be stated plainly: this node
 does not estimate its own coverage. In the sim harness the feedback comes from
-the ground-truth coverage_meter; on a real robot it must come from a
-belief-based estimator (AMCL pose + cleaning-disk stamping) that does not
-exist yet. Without that input the sweep still runs and completes every row,
+the ground-truth coverage_meter; on a real robot it comes from the
+belief-based coverage_estimator (localized pose + cleaning-disk stamping).
+Without that input the sweep still runs and completes every row,
 but waypoint skipping, gap-fill and stop_at_target are inert (the node warns
 about this at startup). Consequence for reading the regression numbers: the
 planner under test consumes the same grid the grader scores with, so the
