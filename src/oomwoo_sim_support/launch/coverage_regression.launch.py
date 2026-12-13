@@ -39,6 +39,7 @@ COVERED_SOURCES = ('truth', 'estimate', 'none')
 # a topic nothing publishes: the planner then runs with no covered grid, which
 # is what the robot runtime does today
 NO_COVERED_TOPIC = '/covered_grid_none'
+NO_RATIO_TOPIC = '/coverage_ratio_none'
 
 
 def covered_remap(source: str) -> str:
@@ -51,6 +52,14 @@ def covered_remap(source: str) -> str:
         return NO_COVERED_TOPIC
     raise RuntimeError(
         f'covered_source must be one of {COVERED_SOURCES}, got {source!r}')
+
+
+def ratio_remap(source: str) -> str:
+    """Return the topic the planner's coverage_ratio is remapped to."""
+    covered_remap(source)       # reject unknown values
+    return {'truth': '/coverage_meter/ratio',
+            'estimate': '/coverage_estimator/ratio',
+            'none': NO_RATIO_TOPIC}[source]
 
 
 def generate_launch_description() -> LaunchDescription:
@@ -146,18 +155,21 @@ def generate_launch_description() -> LaunchDescription:
     def planner_nodes(context):
         source = LaunchConfiguration('covered_source').perform(context)
         covered_topic = covered_remap(source)
-        nodes = [coverage_planner_node(covered_topic)]
+        nodes = [coverage_planner_node(covered_topic, ratio_remap(source))]
         if source == 'estimate':
             nodes.append(Node(
                 package='oomwoo_coverage', executable='coverage_estimator',
                 output='screen',
+                # same geometry as the meter, so both share one denominator
+                # (the meter runs with its default edge_margin 0.15)
                 parameters=[{'cleaning_radius': cleaning_radius,
-                             'use_sim_time': True}],
+                             'robot_radius': true_robot_radius,
+                             'edge_margin': 0.15, 'use_sim_time': True}],
                 remappings=[('map', '/map'),
                             ('cleaning_active', '/coverage_planner/cleaning_active')]))
         return nodes
 
-    def coverage_planner_node(covered_topic):
+    def coverage_planner_node(covered_topic, ratio_topic):
         return Node(
             package='oomwoo_coverage', executable='coverage_planner', output='screen',
             parameters=[{'cleaning_radius': cleaning_radius, 'robot_radius': robot_radius,
@@ -175,7 +187,7 @@ def generate_launch_description() -> LaunchDescription:
                              LaunchConfiguration('min_transit_len'), value_type=float),
                          'use_sim_time': True}],
             remappings=[('map', '/map'),
-                        ('coverage_ratio', '/coverage_meter/ratio'),
+                        ('coverage_ratio', ratio_topic),
                         ('covered_grid', covered_topic),
                         ('navigate_to_pose', '/navigate_to_pose'),
                         ('keepout_filter_mask', KEEPOUT_MASK_TOPIC)])

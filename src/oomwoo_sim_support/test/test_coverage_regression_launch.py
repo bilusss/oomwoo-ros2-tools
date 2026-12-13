@@ -82,14 +82,35 @@ class CoveredSourceLaunchTests(unittest.TestCase):
         self.assertEqual(remap('none'), '/covered_grid_none')
         with self.assertRaises(RuntimeError):
             remap('bogus')
+        ratio = self.module.ratio_remap
+        self.assertEqual(ratio('truth'), '/coverage_meter/ratio')
+        self.assertEqual(ratio('estimate'), '/coverage_estimator/ratio')
+        self.assertEqual(ratio('none'), '/coverage_ratio_none')
+        with self.assertRaises(RuntimeError):
+            ratio('bogus')
+
+    def test_truth_remapping_list_is_unchanged_from_jazzy(self):
+        from oomwoo_sim_support.keepout_config import MASK_TOPIC
+        ctx, actions = self.nodes('truth')
+        rules = [(_text(a, ctx), _text(b, ctx))
+                 for a, b in actions['coverage_planner']._Node__remappings]
+        self.assertEqual(rules, [
+            ('map', '/map'),
+            ('coverage_ratio', '/coverage_meter/ratio'),
+            ('covered_grid', '/coverage_meter/covered_grid'),
+            ('navigate_to_pose', '/navigate_to_pose'),
+            ('keepout_filter_mask', MASK_TOPIC)])
 
     def test_planner_remapping_follows_covered_source(self):
-        for source, topic in (('truth', '/coverage_meter/covered_grid'),
-                              ('estimate', '/coverage_estimator/covered_grid'),
-                              ('none', '/covered_grid_none')):
+        for source, topic, ratio in (
+                ('truth', '/coverage_meter/covered_grid', '/coverage_meter/ratio'),
+                ('estimate', '/coverage_estimator/covered_grid',
+                 '/coverage_estimator/ratio'),
+                ('none', '/covered_grid_none', '/coverage_ratio_none')):
             ctx, actions = self.nodes(source)
             remaps = _remaps(actions['coverage_planner'], ctx)
             self.assertEqual(remaps['covered_grid'], topic, source)
+            self.assertEqual(remaps['coverage_ratio'], ratio, source)
 
     def test_estimator_only_starts_for_estimate(self):
         for source, expected in (('truth', False), ('none', False),
