@@ -20,6 +20,12 @@ coverage_meter derives from the map: ``free`` = known and below the occupancy
 threshold, ``reachable`` = 4-connected flood fill of ``free`` from the first
 pose, ratio = covered reachable cells / reachable cells. The difference is the
 input: poses come from localization, not ground truth.
+
+"Reachable" is the meter's serviceable set (``_ensure_reachable``): the flood
+fill from the first pose, minus what the robot centre cannot approach
+(``robot_radius``), grown by the cleaning disk, minus the ``edge_margin`` band
+left to floor-care. Keep it identical to the meter or the coverage target
+means something else.
 """
 
 import math
@@ -35,6 +41,19 @@ def free_mask(data, height: int, width: int) -> np.ndarray:
     """Return the free cells of an OccupancyGrid payload (known and < 50)."""
     grid = np.asarray(data, dtype=np.int16).reshape(height, width)
     return (grid >= 0) & (grid < OCC_THRESH)
+
+
+def dilate(mask, radius):
+    """Grow ``mask`` by ``radius`` steps of the 4-neighbour element."""
+    out = mask.copy()
+    for _ in range(radius):
+        n = out.copy()
+        n[1:, :] |= out[:-1, :]
+        n[:-1, :] |= out[1:, :]
+        n[:, 1:] |= out[:, :-1]
+        n[:, :-1] |= out[:, 1:]
+        out = n
+    return out
 
 
 def nearest_free(free, cx, cy, max_r=20):
@@ -87,8 +106,11 @@ class CoverageBelief:
     """Covered-cell belief built from a stream of localized poses."""
 
     def __init__(self, cleaning_radius: float = 0.16,
-                 max_pose_step_m: float = 0.5) -> None:
+                 max_pose_step_m: float = 0.5, robot_radius: float = 0.175,
+                 edge_margin: float = 0.15) -> None:
         self.cleaning_radius = float(cleaning_radius)
+        self.robot_radius = float(robot_radius)
+        self.edge_margin = float(edge_margin)
         self.max_pose_step = float(max_pose_step_m)
         self.jumps = 0
         self.resolution = 0.0
@@ -127,8 +149,17 @@ class CoverageBelief:
         start = nearest_free(self.free, cx, cy)
         if start is None:
             return
-        self.reachable = flood_fill(self.free, start)
-        self.total_reachable = int(self.reachable.sum())
+        reach = flood_fill(self.free, start)
+        res = self.resolution
+        r_robot = max(1, int(round(self.robot_radius / res)))
+        r_clean = max(1, int(round(self.cleaning_radius / res)))
+        drivable = reach & ~dilate(~self.free, r_robot)
+        cleanable = dilate(drivable, r_clean) & reach
+        em = max(0, int(round(self.edge_margin / res)))
+        if em > 0:
+            cleanable = cleanable & ~dilate(~self.free, em)
+        self.reachable = cleanable
+        self.total_reachable = int(cleanable.sum())
 
     def add_pose(self, x: float, y: float) -> bool:
         """

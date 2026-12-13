@@ -26,10 +26,13 @@ cleaning disk along the path with CoverageBelief, and republishes the result.
   pub  ~/ratio          std_msgs/Float32
 
 Remap ``cleaning_active`` to ``/coverage_planner/cleaning_active`` and the
-planner's ``covered_grid`` to ``/coverage_estimator/covered_grid``. With
+planner's ``covered_grid`` and ``coverage_ratio`` to
+``/coverage_estimator/covered_grid`` and ``/coverage_estimator/ratio``. With
 ``gate_on_cleaning_active`` (default) nothing is stamped before the first True
 message or after the job reports False, so driving to the dock is not counted.
-The estimate is only as good as localization: jumps above ``max_pose_step_m``
+The denominator is the meter's (robot_radius, cleaning_radius and edge_margin
+must match the meter's), so ``coverage_target`` means the same on both. The
+estimate is only as good as localization: jumps above ``max_pose_step_m``
 are counted and never swept.
 """
 
@@ -66,6 +69,8 @@ class CoverageEstimator(Node):
         super().__init__('coverage_estimator')
         self.declare_parameter('cleaning_radius', 0.16)
         self.declare_parameter('max_pose_step_m', 0.5)
+        self.declare_parameter('robot_radius', 0.175)
+        self.declare_parameter('edge_margin', 0.15)
         self.declare_parameter('rate_hz', 20.0)
         self.declare_parameter('publish_period', 1.0)
         self.declare_parameter('global_frame', 'map')
@@ -79,7 +84,9 @@ class CoverageEstimator(Node):
 
         self.belief = CoverageBelief(
             float(self.get_parameter('cleaning_radius').value),
-            float(self.get_parameter('max_pose_step_m').value))
+            float(self.get_parameter('max_pose_step_m').value),
+            float(self.get_parameter('robot_radius').value),
+            float(self.get_parameter('edge_margin').value))
         self.map_info = None
         self.active = False       # latest cleaning_active; False until first msg
         self.tf_ok = True
