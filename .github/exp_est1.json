@@ -1,0 +1,71 @@
+{
+  "name": "est1",
+  "kit_ref": "m11",
+  "arms": [
+    {
+      "inst": "1",
+      "ref": "897111a02677357f9fb1daa8d2c1b87608772f84",
+      "args": "covered_source:=truth"
+    },
+    {
+      "inst": "2",
+      "ref": "897111a02677357f9fb1daa8d2c1b87608772f84",
+      "args": "covered_source:=estimate"
+    },
+    {
+      "inst": "3",
+      "ref": "897111a02677357f9fb1daa8d2c1b87608772f84",
+      "args": "covered_source:=none"
+    }
+  ],
+  "cases": [
+    {
+      "label": "tr_reactive",
+      "world": "test_room",
+      "executor": "reactive",
+      "runs": 4
+    },
+    {
+      "label": "lr_reactive",
+      "world": "living_room",
+      "executor": "reactive",
+      "runs": 6
+    },
+    {
+      "label": "lr_nav2",
+      "world": "living_room",
+      "executor": "nav2",
+      "runs": 4
+    },
+    {
+      "label": "a9a72d277_r",
+      "world": "sd:sd_9a72d277",
+      "executor": "reactive",
+      "runs": 1
+    },
+    {
+      "label": "a4622525a_r",
+      "world": "sd:sd_4622525a",
+      "executor": "reactive",
+      "runs": 1
+    },
+    {
+      "label": "ac75a7f14_r",
+      "world": "sd:sd_c75a7f14",
+      "executor": "reactive",
+      "runs": 1
+    },
+    {
+      "label": "a9f259b03_r",
+      "world": "sd:sd_9f259b03",
+      "executor": "reactive",
+      "runs": 1
+    },
+    {
+      "label": "aac7ce973_r",
+      "world": "sd:sd_ac7ce973",
+      "executor": "reactive",
+      "runs": 1
+    }
+  ]
+}
