@@ -1,21 +1,16 @@
 {
-  "name": "est1",
+  "name": "est2",
   "kit_ref": "m11",
   "arms": [
     {
       "inst": "1",
-      "ref": "897111a02677357f9fb1daa8d2c1b87608772f84",
-      "args": "covered_source:=truth"
+      "ref": "9e4d1f4c4d23f1266307310abd835d69f8980d8a",
+      "args": "coverage_source:=coverage_meter"
     },
     {
       "inst": "2",
-      "ref": "897111a02677357f9fb1daa8d2c1b87608772f84",
-      "args": "covered_source:=estimate"
-    },
-    {
-      "inst": "3",
-      "ref": "897111a02677357f9fb1daa8d2c1b87608772f84",
-      "args": "covered_source:=none"
+      "ref": "9e4d1f4c4d23f1266307310abd835d69f8980d8a",
+      "args": "coverage_source:=coverage_estimator"
     }
   ],
   "cases": [
@@ -24,6 +19,12 @@
       "world": "test_room",
       "executor": "reactive",
       "runs": 4
+    },
+    {
+      "label": "tr_nav2",
+      "world": "test_room",
+      "executor": "nav2",
+      "runs": 2
     },
     {
       "label": "lr_reactive",
@@ -44,8 +45,20 @@
       "runs": 1
     },
     {
+      "label": "ad41feb2e_r",
+      "world": "sd:sd_d41feb2e",
+      "executor": "reactive",
+      "runs": 1
+    },
+    {
       "label": "a4622525a_r",
       "world": "sd:sd_4622525a",
+      "executor": "reactive",
+      "runs": 1
+    },
+    {
+      "label": "a01e6ff14_r",
+      "world": "sd:sd_01e6ff14",
       "executor": "reactive",
       "runs": 1
     },
@@ -56,14 +69,32 @@
       "runs": 1
     },
     {
+      "label": "a4a785828_r",
+      "world": "sd:sd_4a785828",
+      "executor": "reactive",
+      "runs": 1
+    },
+    {
       "label": "a9f259b03_r",
       "world": "sd:sd_9f259b03",
       "executor": "reactive",
       "runs": 1
     },
     {
+      "label": "a43f2fe58_r",
+      "world": "sd:sd_43f2fe58",
+      "executor": "reactive",
+      "runs": 1
+    },
+    {
       "label": "aac7ce973_r",
       "world": "sd:sd_ac7ce973",
+      "executor": "reactive",
+      "runs": 1
+    },
+    {
+      "label": "af9cb46b7_r",
+      "world": "sd:sd_f9cb46b7",
       "executor": "reactive",
       "runs": 1
     }
