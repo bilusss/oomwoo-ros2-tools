@@ -1,62 +1,104 @@
 {
-  "name": "job1",
+  "name": "all1",
   "kit_ref": "m11",
   "arms": [
     {
       "inst": "1",
-      "ref": "f2906268128bf3f885447b11bc55a529fd6ce1a0",
+      "ref": "0782d73a601eff89b6b47e04cc91f0efcc684ee5",
       "args": "",
       "probe": ""
     },
     {
       "inst": "2",
-      "ref": "f2906268128bf3f885447b11bc55a529fd6ce1a0",
-      "args": "",
+      "ref": "0782d73a601eff89b6b47e04cc91f0efcc684ee5",
+      "args": "coverage_source:=coverage_estimator",
       "probe": "default"
     }
   ],
   "cases": [
     {
-      "label": "lr_reactive",
-      "world": "living_room",
-      "executor": "reactive",
-      "runs": 5
-    },
-    {
-      "label": "lr_nav2",
-      "world": "living_room",
-      "executor": "nav2",
-      "runs": 4
-    },
-    {
       "label": "tr_reactive",
       "world": "test_room",
       "executor": "reactive",
-      "runs": 3
+      "runs": 2
     },
     {
       "label": "tr_nav2",
       "world": "test_room",
       "executor": "nav2",
+      "runs": 1
+    },
+    {
+      "label": "lr_reactive",
+      "world": "living_room",
+      "executor": "reactive",
       "runs": 3
+    },
+    {
+      "label": "lr_nav2",
+      "world": "living_room",
+      "executor": "nav2",
+      "runs": 2
     },
     {
       "label": "a9a72d277_r",
       "world": "sd:sd_9a72d277",
       "executor": "reactive",
-      "runs": 2
+      "runs": 1
+    },
+    {
+      "label": "ad41feb2e_r",
+      "world": "sd:sd_d41feb2e",
+      "executor": "reactive",
+      "runs": 1
     },
     {
       "label": "a4622525a_r",
       "world": "sd:sd_4622525a",
       "executor": "reactive",
-      "runs": 2
+      "runs": 1
+    },
+    {
+      "label": "a01e6ff14_r",
+      "world": "sd:sd_01e6ff14",
+      "executor": "reactive",
+      "runs": 1
+    },
+    {
+      "label": "ac75a7f14_r",
+      "world": "sd:sd_c75a7f14",
+      "executor": "reactive",
+      "runs": 1
+    },
+    {
+      "label": "a4a785828_r",
+      "world": "sd:sd_4a785828",
+      "executor": "reactive",
+      "runs": 1
+    },
+    {
+      "label": "a9f259b03_r",
+      "world": "sd:sd_9f259b03",
+      "executor": "reactive",
+      "runs": 1
+    },
+    {
+      "label": "a43f2fe58_r",
+      "world": "sd:sd_43f2fe58",
+      "executor": "reactive",
+      "runs": 1
     },
     {
       "label": "aac7ce973_r",
       "world": "sd:sd_ac7ce973",
       "executor": "reactive",
-      "runs": 2
+      "runs": 1
+    },
+    {
+      "label": "af9cb46b7_r",
+      "world": "sd:sd_f9cb46b7",
+      "executor": "reactive",
+      "runs": 1
     }
   ]
 }
