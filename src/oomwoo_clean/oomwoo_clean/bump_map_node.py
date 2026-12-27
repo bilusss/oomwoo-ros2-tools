@@ -49,7 +49,9 @@ bump gives left/right/both -- not an exact angle. On each fresh bump this node:
     geometry of the /map the contacts were recorded against; contacts restored
     from a file with geometry wait for the first /map in target_frame and are
     dropped, with one warning, if that /map differs (another map). A file that
-    does not parse is renamed to <file>.bad and the map starts empty.
+    does not parse is renamed to <file>.bad and the map starts empty;
+  * ~/forget (std_srvs/Trigger) drops every contact, the saved ones too, for a
+    robot that its own marks have closed in.
 
 Values are ROS parameters; the launch seeds them from `kaia set bump_map.*`.
 Live (set at runtime): contact_radius, contact_offset_deg, max_segment_gap,
@@ -91,6 +93,8 @@ from ros_gz_interfaces.msg import Contacts
 from sensor_msgs.msg import PointCloud2, PointField
 
 from std_msgs.msg import ColorRGBA
+
+from std_srvs.srv import Trigger
 
 from tf2_ros import Buffer, TransformException, TransformListener
 
@@ -330,6 +334,7 @@ class BumpMap(Node):
             self.create_subscription(
                 OccupancyGrid, 'map', self._on_map, latched_qos())
         self.event_pub = self.create_publisher(BumpEvent, 'bump_event', 10)
+        self.create_service(Trigger, '~/forget', self._on_forget)
         self.create_subscription(
             Contacts, 'bumper_left/contact', self._left_cb, 10)
         self.create_subscription(
@@ -625,6 +630,24 @@ class BumpMap(Node):
         if self.map_file and self.frame == self.target_frame:
             self._dirty = True       # written by _flush, not in this 20 Hz path
 
+    def _on_forget(self, _request, response):
+        """
+        Drop every contact and publish the empty map.
+
+        The costmap layer never clears a mark by itself, but Nav2 clears the
+        whole costmap when it finds no path; after this the marks stay away.
+        """
+        response.success = bool(self.pts)
+        response.message = f'{len(self.pts)} contacts forgotten'
+        self.cells, self.runs, self.pts = {}, [], []
+        self._dirty = self._dirty or bool(self.map_file)
+        if self.frame is not None:
+            self._publish_grid()
+            self._publish_markers()
+            self._publish_cloud()
+        self.get_logger().info(f'bump_map: {response.message}')
+        return response
+
     def _flush(self) -> None:
         """Write the contacts file if it is out of date (every 2 s and at shutdown)."""
         if not (self._dirty and self.map_file):
@@ -665,8 +688,8 @@ class BumpMap(Node):
         self._publish_cloud()
 
     def _publish_grid(self) -> None:
-        xs = [ix for ix, _ in self.cells]
-        ys = [iy for _, iy in self.cells]
+        xs = [ix for ix, _ in self.cells] or [0]        # empty after ~/forget
+        ys = [iy for _, iy in self.cells] or [0]
         margin = 2
         minx, maxx = min(xs) - margin, max(xs) + margin
         miny, maxy = min(ys) - margin, max(ys) + margin

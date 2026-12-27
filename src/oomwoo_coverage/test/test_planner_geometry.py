@@ -583,3 +583,39 @@ def test_build_masks_marks_the_cells_next_to_the_map_as_explained():
     me.explained = None
     MethodType(CoveragePlanner._build_masks, me)()
     assert me.explained is None                   # flag off: nothing extra is built
+
+
+def test_bump_map_is_forgotten_when_nothing_is_reachable():
+    from types import MethodType
+
+    from oomwoo_coverage.coverage_planner_node import CoveragePlanner
+    from rclpy.time import Time
+
+    calls = []
+    me = SimpleNamespace(
+        awaiting=False, consecutive_skips=0, escape_after=2, wedges_in_a_row=0,
+        use_bump_map=True, bump_forget_after=3, bump_pts=np.ones((2, 2)),
+        _bump_raw=np.ones((4, 2)), cached_poses=[], wp_index=0, wedge_zones=[],
+        escapes_done=0, max_escapes=100, escape_sec=2.5, escape_turn_in_place=True,
+        _escape_angular=lambda: 0.0,
+        get_clock=lambda: SimpleNamespace(now=lambda: Time(seconds=5.0)),
+        get_logger=lambda: SimpleNamespace(warn=lambda *a, **k: None),
+        forget_client=SimpleNamespace(
+            service_is_ready=lambda: True, call_async=calls.append))
+    me._forget_bumps = MethodType(CoveragePlanner._forget_bumps, me)
+    wedge = MethodType(CoveragePlanner._maybe_wedge_escape, me)
+
+    def skip_two():
+        me.consecutive_skips = 2
+        assert wedge()
+    skip_two()
+    skip_two()
+    me.wedges_in_a_row = 0              # a waypoint was reached in between
+    skip_two()
+    skip_two()
+    assert calls == [] and len(me.bump_pts) == 2
+    skip_two()
+    assert len(calls) == 1 and len(me.bump_pts) == 0 and len(me._bump_raw) == 0
+    for _ in range(3):                  # nothing left to forget
+        skip_two()
+    assert len(calls) == 1

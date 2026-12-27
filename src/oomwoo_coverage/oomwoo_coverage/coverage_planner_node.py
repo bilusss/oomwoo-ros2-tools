@@ -293,6 +293,15 @@ class CoveragePlanner(Node):
         self.bump_map_margin = self.get_parameter('bump_map_margin').value
         self.bump_pts = np.zeros((0, 2))    # contacts the map does not explain
         self._bump_raw = np.zeros((0, 2))   # all of bump_map's contacts
+        # Nav2 finds no path from or through the keep-out around a contact, so a
+        # few of them can close a doorway or the spot the robot stands on. After
+        # this many wedge escapes without reaching a waypoint, bump_map is asked
+        # to forget them all; what is really there is marked again when touched.
+        self.declare_parameter('bump_forget_after', 3)
+        self.bump_forget_after = self.get_parameter('bump_forget_after').value
+        self.wedges_in_a_row = 0
+        self.forget_client = self.create_client(Trigger, 'bump_map/forget') \
+            if self.use_bump_map else None
         self.explained = None               # map cells near obstacles/unknown
 
         # --- ROS plumbing -------------------------------------------------
@@ -886,6 +895,7 @@ class CoveragePlanner(Node):
             self.wp_index += 1
             self.wp_retries = 0
             self.consecutive_skips = 0
+            self.wedges_in_a_row = 0
         else:
             # aborted/canceled: retry the SAME waypoint a few times (Nav2 may
             # just have been settling); skip only if it stays unreachable
@@ -1170,6 +1180,10 @@ class CoveragePlanner(Node):
         if self.awaiting or self.consecutive_skips < self.escape_after:
             return False
         self.consecutive_skips = 0
+        self.wedges_in_a_row += 1
+        if self.use_bump_map and self.wedges_in_a_row >= self.bump_forget_after:
+            self.wedges_in_a_row = 0
+            self._forget_bumps()
         # Record a no-go POCKET so upcoming and gap-fill waypoints inside it are
         # pruned — stops the re-entry loop that used to freeze the run. Centre it
         # on the failed waypoint (post-reverse the robot has moved), and dedupe
@@ -1202,6 +1216,16 @@ class CoveragePlanner(Node):
                 '(no more reverses this run)')
             self.next_send = self.get_clock().now()
         return True
+
+    def _forget_bumps(self) -> None:
+        """Nothing is reachable any more: have bump_map drop its contacts."""
+        if len(self._bump_raw) == 0 or not self.forget_client.service_is_ready():
+            return
+        self.get_logger().warn(
+            f'no waypoint reached in {self.bump_forget_after} wedge escapes; '
+            f'forgetting {len(self._bump_raw)} bump map cells')
+        self.forget_client.call_async(Trigger.Request())
+        self._bump_raw = self.bump_pts = np.zeros((0, 2))
 
     def _stop_pass_cmd(self) -> None:
         """
@@ -1268,6 +1292,7 @@ class CoveragePlanner(Node):
             self.wp_index += 1
             self.wp_retries = 0
             self.consecutive_skips = 0
+            self.wedges_in_a_row = 0
             self._drive_best_dist = None
             return
         # no-progress skip for the reactive drive (same idea as the goal watchdog)
