@@ -15,6 +15,7 @@
 """ROS2 Jazzy launch graph checks: no Gazebo spawn or motor activity."""
 import importlib.util
 from pathlib import Path
+import shutil
 import tempfile
 import unittest
 
@@ -57,6 +58,14 @@ class KeepoutLaunchGraphTests(unittest.TestCase):
     """Evaluate launch argument branching without starting the sim."""
 
     def setUp(self):
+        # sim_bringup makes its scratch dirs in tempfile's dir and only removes
+        # them at launch shutdown, which these tests never reach: point it at a
+        # directory of ours and delete that afterwards
+        scratch = tempfile.mkdtemp(prefix='oomwoo_launch_test_')
+        self.addCleanup(shutil.rmtree, scratch, ignore_errors=True)
+        old = tempfile.tempdir
+        tempfile.tempdir = scratch
+        self.addCleanup(setattr, tempfile, 'tempdir', old)
         self.pkg = Path(__file__).resolve().parents[1]
         spec = importlib.util.spec_from_file_location(
             'oomwoo_sim_keepout_launch', self.pkg / 'launch/sim_bringup.launch.py')
