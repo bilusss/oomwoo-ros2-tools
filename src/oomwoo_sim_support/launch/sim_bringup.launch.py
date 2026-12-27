@@ -90,6 +90,8 @@ def generate_launch_description() -> LaunchDescription:
         # with tactile:=true, a file to keep the contacts in across runs
         # (bump_map map_file): the next run of the same map starts with them
         DeclareLaunchArgument('tactile_map', default_value=''),
+        # bump_map points_disc_radius (m): how far a contact's mark is grown
+        DeclareLaunchArgument('tactile_disc', default_value='0.10'),
         # coverage needs the Nav2 nav servers; relocalization does not (it only
         # spins in place under AMCL), so it can bring up a much lighter stack.
         DeclareLaunchArgument('with_nav', default_value='true'),
@@ -211,6 +213,8 @@ def generate_launch_description() -> LaunchDescription:
                     'use_sim_time': True, 'publish_points': True,
                     # brushes against what the map has are not new obstacles
                     'points_map_margin': MAP_MARGIN,
+                    'points_disc_radius': ParameterValue(LaunchConfiguration(
+                        'tactile_disc', default='0.10'), value_type=float),
                     'map_file': LaunchConfiguration('tactile_map', default='')}]))
 
             def cleanup_tactile(context):

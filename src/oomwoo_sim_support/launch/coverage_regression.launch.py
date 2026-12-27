@@ -106,6 +106,7 @@ def generate_launch_description() -> LaunchDescription:
         DeclareLaunchArgument('tactile', default_value='false'),
         # tactile_map:=<file>: keep the contacts across runs (bump_map map_file)
         DeclareLaunchArgument('tactile_map', default_value=''),
+        DeclareLaunchArgument('tactile_disc', default_value='0.10'),
     ]
     coverage_source = LaunchConfiguration('coverage_source')
     robot_radius = ParameterValue(
@@ -131,6 +132,7 @@ def generate_launch_description() -> LaunchDescription:
             'keepout_mask': LaunchConfiguration('keepout_mask'),
             'tactile': LaunchConfiguration('tactile'),
             'tactile_map': LaunchConfiguration('tactile_map'),
+            'tactile_disc': LaunchConfiguration('tactile_disc'),
         }.items())
 
     coverage_meter = Node(
