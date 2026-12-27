@@ -27,6 +27,7 @@ from oomwoo_clean.bump_map_node import (
 import pytest
 import rclpy
 from rclpy.parameter import Parameter
+from std_srvs.srv import Trigger
 
 GEOM = {'resolution': 0.05, 'origin_x': 0.0, 'origin_y': 0.0, 'width': 20, 'height': 20}
 
@@ -416,3 +417,26 @@ def test_a_directory_as_map_file_switches_persistence_off(node_factory, tmp_path
     node._add(1.0, 1.0, 'left')
     node._flush()
     assert node._dirty is False and sorted(os.listdir(tmp_path)) == ['adir']
+
+
+def test_forget_drops_the_contacts_from_the_map_the_cloud_and_the_file(node_factory, tmp_path):
+    path = tmp_path / 'tactile.json'
+    node = node_factory(f'map_file:={path}', 'publish_points:=true')
+    grids, clouds = [], []
+    node.grid_pub = SimpleNamespace(publish=grids.append)
+    node.cloud_pub = SimpleNamespace(publish=clouds.append)
+    node.frame = 'map'
+    node._add(0.6, 0.5, 'both')
+    node._flush()
+    assert clouds[-1].width > 0 and max(grids[-1].data) == 100
+    assert len(load_contacts(str(path), 'map')) == 1
+    answer = node._on_forget(None, Trigger.Response())
+    assert answer.success and answer.message == '1 contacts forgotten'
+    assert clouds[-1].width == 0 and max(grids[-1].data) == -1
+    node._flush()
+    assert load_contacts(str(path), 'map') == []
+    # the next touch is marked again
+    node._add(0.6, 0.5, 'both')
+    assert clouds[-1].width > 0 and max(grids[-1].data) == 100
+    assert not node._on_forget(None, Trigger.Response()).message.startswith('0')
+    assert not node._on_forget(None, Trigger.Response()).success
