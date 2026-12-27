@@ -33,6 +33,8 @@ localization:=
 coverage:=true adds the ground-truth coverage meter (sim only). auto_localize,
 coverage and the truth transform all use the spawn pose, which must match the
 sim's (world.launch.py defaults) so everything lines up with the map.
+coverage_estimate:=true marks coverage from localization instead, so it also
+works on a real robot; in sim, set both to compare the two.
 """
 
 import os
@@ -150,6 +152,8 @@ def generate_launch_description() -> LaunchDescription:
         DeclareLaunchArgument('auto_localize', default_value='true'),
         # ground-truth coverage marking: sim only, off by default
         DeclareLaunchArgument('coverage', default_value='false'),
+        # coverage marking from the localized pose: sim or robot
+        DeclareLaunchArgument('coverage_estimate', default_value='false'),
         # must match the sim spawn (world.launch.py defaults)
         DeclareLaunchArgument('x_pose', default_value='-2.0'),
         DeclareLaunchArgument('y_pose', default_value='-0.5'),
@@ -182,5 +186,16 @@ def generate_launch_description() -> LaunchDescription:
         remappings=[('map', '/map'),
                     ('ground_truth/pose', '/ground_truth/pose'),
                     ('cleaning_active', '/coverage_planner/cleaning_active')])
+    coverage_estimator = Node(
+        package='oomwoo_coverage', executable='coverage_estimator',
+        output='screen',
+        condition=IfCondition(LaunchConfiguration('coverage_estimate')),
+        parameters=[{'cleaning_radius': cleaning_radius,
+                     'robot_radius': true_robot_radius,
+                     'use_sim_time': ParameterValue(
+                         LaunchConfiguration('use_sim_time'), value_type=bool)}],
+        remappings=[('map', '/map'),
+                    ('cleaning_active', '/coverage_planner/cleaning_active')])
 
-    return LaunchDescription(args + [nav, ground_truth, coverage_meter])
+    return LaunchDescription(
+        args + [nav, ground_truth, coverage_meter, coverage_estimator])

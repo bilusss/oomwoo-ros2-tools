@@ -40,6 +40,7 @@ setup(
     entry_points={
         'console_scripts': [
             'coverage_planner = oomwoo_coverage.coverage_planner_node:main',
+            'coverage_estimator = oomwoo_coverage.coverage_estimator_node:main',
         ],
     },
 )

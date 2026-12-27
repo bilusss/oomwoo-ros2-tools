@@ -31,13 +31,14 @@ Interfaces (as actually wired):
 
 Coverage feedback is EXTERNAL by design and must be stated plainly: this node
 does not estimate its own coverage. In the sim harness the feedback comes from
-the ground-truth coverage_meter; on a real robot it must come from a
-belief-based estimator (AMCL pose + cleaning-disk stamping) that does not
-exist yet. Without that input the sweep still runs and completes every row,
-but waypoint skipping, gap-fill and stop_at_target are inert (the node warns
-about this at startup). Consequence for reading the regression numbers: the
-planner under test consumes the same grid the grader scores with, so the
-sim pass certifies the sweep + the harness loop, not a standalone estimator.
+the ground-truth coverage_meter; on a real robot it comes from the
+coverage_estimator (localized pose + cleaning-disk stamping). Without that
+input the sweep still runs and completes every row, but waypoint skipping,
+gap-fill and stop_at_target are inert (the node warns about this at startup).
+Consequence for reading the regression numbers: by default the planner under
+test consumes the same grid the grader scores with, so the sim pass certifies
+the sweep + the harness loop. Launch coverage_regression with
+coverage_source:=coverage_estimator to run the planner on what a robot has.
 """
 
 import math
