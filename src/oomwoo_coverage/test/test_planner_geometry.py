@@ -335,14 +335,15 @@ def _escape_tick_stub(t_since_start, turn_in_place=True):
     me = SimpleNamespace(
         map_msg=object(), total_free_cells=1, ext_ratio=0.0,
         _warn_if_no_feedback=lambda: None, stop_at_target=False,
-        finished=False, plan_started=True, _pass_cmd_live=True,
+        finished=False, paused=False, start_wanted=True,
+        plan_started=True, _pass_cmd_live=True,
         escape_sec=2.5, escape_speed=-0.12, _escape_az=0.6,
         escape_turn_in_place=turn_in_place,
         escape_until=start + Duration(seconds=2.5),
         cmd_pub=SimpleNamespace(publish=published.append),
         get_clock=lambda: SimpleNamespace(
             now=lambda: start + Duration(seconds=t_since_start)))
-    return me, MethodType(CoveragePlanner._tick, me), published
+    return me, MethodType(CoveragePlanner._step, me), published
 
 
 def test_escape_tick_backs_out_then_turns_then_stops():
