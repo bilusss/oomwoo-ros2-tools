@@ -26,8 +26,9 @@ from ament_index_python.packages import get_package_share_directory
 from launch import LaunchDescription
 from launch.actions import (
     DeclareLaunchArgument, IncludeLaunchDescription)
+from launch.conditions import IfCondition
 from launch.launch_description_sources import PythonLaunchDescriptionSource
-from launch.substitutions import LaunchConfiguration
+from launch.substitutions import EqualsSubstitution, LaunchConfiguration
 
 from launch_ros.actions import Node
 from launch_ros.parameter_descriptions import ParameterValue
@@ -83,7 +84,14 @@ def generate_launch_description() -> LaunchDescription:
         # KeepoutFilter and the coverage planner gets the same mask, so the
         # reactive executor, which drives /cmd_vel past Nav2, also stays out.
         DeclareLaunchArgument('keepout_mask', default_value=''),
+        # which node tells the planner what is already clean: the ground-truth
+        # coverage_meter, or the coverage_estimator, which knows only what a
+        # robot knows. 'none' = nobody. The meter scores the run either way.
+        DeclareLaunchArgument(
+            'coverage_source', default_value='coverage_meter',
+            choices=['coverage_meter', 'coverage_estimator', 'none']),
     ]
+    coverage_source = LaunchConfiguration('coverage_source')
     robot_radius = ParameterValue(
         LaunchConfiguration('robot_radius'), value_type=float)
     # The METER always scores against the true robot geometry, never the
@@ -116,6 +124,16 @@ def generate_launch_description() -> LaunchDescription:
                     ('ground_truth/pose', '/ground_truth/pose'),
                     ('cleaning_active', '/coverage_planner/cleaning_active')])
 
+    # same radii as the meter, so both count the same floor
+    coverage_estimator = Node(
+        package='oomwoo_coverage', executable='coverage_estimator', output='screen',
+        condition=IfCondition(
+            EqualsSubstitution(coverage_source, 'coverage_estimator')),
+        parameters=[{'cleaning_radius': cleaning_radius,
+                     'robot_radius': true_robot_radius, 'use_sim_time': True}],
+        remappings=[('map', '/map'),
+                    ('cleaning_active', '/coverage_planner/cleaning_active')])
+
     # row_overlap 0.0 is what this gate has always run: the planner rounds the
     # pass spacing to whole map cells, and on the 0.05 m grid anything under
     # ~6% (the old 0.05 included) rounds to one full 0.40 m swath. Real overlap
@@ -138,8 +156,8 @@ def generate_launch_description() -> LaunchDescription:
                          LaunchConfiguration('min_transit_len'), value_type=float),
                      'use_sim_time': True}],
         remappings=[('map', '/map'),
-                    ('coverage_ratio', '/coverage_meter/ratio'),
-                    ('covered_grid', '/coverage_meter/covered_grid'),
+                    ('coverage_ratio', ['/', coverage_source, '/ratio']),
+                    ('covered_grid', ['/', coverage_source, '/covered_grid']),
                     ('navigate_to_pose', '/navigate_to_pose'),
                     ('keepout_filter_mask', KEEPOUT_MASK_TOPIC)])
 
@@ -150,5 +168,6 @@ def generate_launch_description() -> LaunchDescription:
     return LaunchDescription(reg_args + [
         base,
         coverage_meter,
+        coverage_estimator,
         coverage_planner,
     ])

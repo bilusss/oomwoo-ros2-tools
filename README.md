@@ -21,7 +21,8 @@ map-and-clean live here so they build, test and version together.
 
 - **`oomwoo_coverage`** — boustrophedon cell-decomposition coverage cleaning: drives a
   full-room sweep through Nav2 (or the reactive executor, `executor:=reactive`), with
-  gap-fill and wedge recovery.
+  gap-fill and wedge recovery. `coverage_estimator` keeps track of the cleaned floor
+  from the robot's localized pose.
 - **`oomwoo_nav_localize`** — kidnapped-robot relocalization (global correlative
   scan-match + AMCL) so the robot can recover its pose from any start position on a
   known map.
@@ -108,9 +109,10 @@ Pose Estimate is needed; keep the sim spawn pose and `nav.launch.py`'s
 
 The nav and cleaning commands are robot-agnostic; only command 1 changes between
 sim and a real robot. On a real robot, pass `auto_localize:=false` (its pose is
-unknown — seed it with RViz's **2D Pose Estimate**) and leave `coverage` off:
-coverage marking is ground-truth based, so it works in sim only (a real robot
-needs a belief-based estimator, not built yet).
+unknown — seed it with RViz's **2D Pose Estimate**) and `coverage_estimate:=true`
+instead of `coverage:=true`. The latter needs the sim's ground truth; the
+estimate comes from the robot's own localized pose (`coverage_estimator`), so
+it works on both. In sim you can turn on both and compare them in RViz.
 
 **Debugging with perfect localization.** The sim's odometry is noise-free, so
 you can take AMCL (and any map/scan mismatch) out of the picture entirely:
