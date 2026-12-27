@@ -32,6 +32,7 @@ jobs:
                                   'args': (arm.get('args', '') + ' ' + c.get('args', '')).strip(),
                                   'label': c['label'], 'world': c['world'],
                                   'executor': c['executor'], 'seq': seq,
+                                  'probe': arm.get('probe', ''),
                                   'tag': f'seq{k}' if seq else f'run{k}',
                                   'script': 'gh_exp_seq.sh' if seq else 'gh_exp_run.sh'})
           print('matrix=' + json.dumps({'include': inc}))
@@ -52,6 +53,7 @@ jobs:
       EXECUTOR: ${{ matrix.executor }}
       ARGS: ${{ matrix.args }}
       SEQ: ${{ matrix.seq }}
+      PROBE: ${{ matrix.probe }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -76,7 +78,7 @@ jobs:
           mkdir -p out
           echo "arm $(git -C arm rev-parse HEAD) kit $(git -C kit rev-parse HEAD)" > out/refs
           docker run --rm --shm-size=2g -v "$PWD/arm":/arm:ro -v "$PWD/kit":/kit:ro -v "$PWD/out":/out \
-            -e WORLD -e EXECUTOR -e ARGS -e SEQ makerspet/oomwoo:jazzy-dev bash /kit/tools/${{ matrix.script }}
+            -e WORLD -e EXECUTOR -e ARGS -e SEQ -e PROBE makerspet/oomwoo:jazzy-dev bash /kit/tools/${{ matrix.script }}
       - uses: actions/upload-artifact@v4
         if: always()
         with:
