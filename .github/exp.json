@@ -1,16 +1,16 @@
 {
-  "name": "all2",
+  "name": "all3",
   "kit_ref": "m11",
   "arms": [
     {
       "inst": "1",
-      "ref": "229d83f4b5d4ed1e2fbf657ddcfe1d97e449f17b",
-      "args": "tactile:=false"
+      "ref": "df5b82e935b7d0ff9f5178c21b072c20a8d3eb4f",
+      "args": "tactile:=true"
     },
     {
       "inst": "2",
-      "ref": "229d83f4b5d4ed1e2fbf657ddcfe1d97e449f17b",
-      "args": "tactile:=true"
+      "ref": "df5b82e935b7d0ff9f5178c21b072c20a8d3eb4f",
+      "args": "tactile:=true tactile_disc:=0.0"
     }
   ],
   "cases": [
@@ -78,11 +78,17 @@
       "label": "lr_reactive",
       "world": "living_room",
       "executor": "reactive",
-      "runs": 3
+      "runs": 4
     },
     {
       "label": "tl_reactive",
       "world": "test_room_low",
+      "executor": "reactive",
+      "runs": 2
+    },
+    {
+      "label": "tr_reactive",
+      "world": "test_room",
       "executor": "reactive",
       "runs": 2
     }
