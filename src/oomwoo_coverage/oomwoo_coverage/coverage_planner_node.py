@@ -259,8 +259,8 @@ class CoveragePlanner(Node):
         # later pass, transit or gap-fill that crosses it.
         self.declare_parameter('use_bump_map', False)
         # m: a robot centre this close to a contact touches it again (true
-        # radius 0.1745); matches the costmap's keep-out around a contact
-        # (bump_map's 0.10 m disc plus the sim's 0.10 m inflation)
+        # radius 0.1745); matches the costmap's keep-out around a contact (the
+        # robot's radius plus half a 0.05 m cell)
         self.declare_parameter('bump_clearance', 0.20)
         self.declare_parameter('bump_map_margin', 0.10)      # m
         self.use_bump_map = self.get_parameter('use_bump_map').value

@@ -37,11 +37,11 @@ bump gives left/right/both -- not an exact angle. On each fresh bump this node:
     depress amount + rate -> exact contact angle) plug in later;
   * with publish_points, publishes the occupied cells as /bump_map/points
     (sensor_msgs/PointCloud2, latched), each grown to a disc of
-    points_disc_radius, for a marking-only Nav2 ObstacleLayer: the planners
-    then route around what the bumpers found. points_map_margin > 0 leaves out
-    contacts that close to an obstacle (or unknown space) on /map: a costmap
-    with a static layer has those already, so nothing is published before the
-    first /map in the contacts' frame arrives;
+    points_disc_radius (0: just the cell), for a marking-only Nav2
+    ObstacleLayer: the planners then route around what the bumpers found.
+    points_map_margin > 0 leaves out contacts that close to an obstacle (or
+    unknown space) on /map: a costmap with a static layer has those already, so
+    nothing is published before the first /map in the contacts' frame arrives;
   * with map_file set, keeps the contacts across runs: it loads them once it
     maps in target_frame, marks the file for saving after every new contact
     there and writes it every 2 s and at shutdown, so the next cleaning of the
@@ -303,10 +303,11 @@ class BumpMap(Node):
         pub_hz = self.declare_parameter('publish_hz', 2.0).value
         # /bump_map/points (off unless publish_points): every contact grown to
         # a disc of points_disc_radius, which the costmap's own inflation then
-        # grows further; contacts within points_map_margin of an obstacle or
+        # grows further (by the robot's radius at least, so a larger disc soon
+        # closes doorways); contacts within points_map_margin of an obstacle or
         # unknown space on /map are left out (0 = keep all, no /map needed)
         self.points_on = self.declare_parameter('publish_points', False).value
-        self.disc_r = self.declare_parameter('points_disc_radius', 0.10).value
+        self.disc_r = self.declare_parameter('points_disc_radius', 0.0).value
         self.map_margin = self.declare_parameter('points_map_margin', 0.0).value
         self.static_map = None
         # map_file: contacts persist across runs (in target_frame only; '' = off)
