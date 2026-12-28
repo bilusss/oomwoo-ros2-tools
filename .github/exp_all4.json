@@ -1,0 +1,78 @@
+{
+  "name": "all4",
+  "kit_ref": "m11",
+  "arms": [
+    {
+      "inst": "1",
+      "ref": "df5b82e935b7d0ff9f5178c21b072c20a8d3eb4f",
+      "args": ""
+    },
+    {
+      "inst": "2",
+      "ref": "df5b82e935b7d0ff9f5178c21b072c20a8d3eb4f",
+      "args": "tactile:=true tactile_disc:=0.0"
+    }
+  ],
+  "cases": [
+    {
+      "label": "tl_reactive",
+      "world": "test_room_low",
+      "executor": "reactive",
+      "runs": 6
+    },
+    {
+      "label": "tl_nav2",
+      "world": "test_room_low",
+      "executor": "nav2",
+      "runs": 6
+    },
+    {
+      "label": "lr_nav2",
+      "world": "living_room",
+      "executor": "nav2",
+      "runs": 4
+    },
+    {
+      "label": "tr_nav2",
+      "world": "test_room",
+      "executor": "nav2",
+      "runs": 2
+    },
+    {
+      "label": "a9a72d277_n",
+      "world": "sd:sd_9a72d277",
+      "executor": "nav2",
+      "runs": 1
+    },
+    {
+      "label": "a4622525a_n",
+      "world": "sd:sd_4622525a",
+      "executor": "nav2",
+      "runs": 1
+    },
+    {
+      "label": "ac75a7f14_n",
+      "world": "sd:sd_c75a7f14",
+      "executor": "nav2",
+      "runs": 1
+    },
+    {
+      "label": "a4a785828_n",
+      "world": "sd:sd_4a785828",
+      "executor": "nav2",
+      "runs": 1
+    },
+    {
+      "label": "a43f2fe58_n",
+      "world": "sd:sd_43f2fe58",
+      "executor": "nav2",
+      "runs": 1
+    },
+    {
+      "label": "aac7ce973_n",
+      "world": "sd:sd_ac7ce973",
+      "executor": "nav2",
+      "runs": 1
+    }
+  ]
+}
