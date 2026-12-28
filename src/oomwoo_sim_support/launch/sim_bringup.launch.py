@@ -92,6 +92,9 @@ def generate_launch_description() -> LaunchDescription:
         DeclareLaunchArgument('tactile_map', default_value=''),
         # bump_map points_disc_radius (m): how far a contact's mark is grown
         DeclareLaunchArgument('tactile_disc', default_value='0.10'),
+        # EXPERIMENT: the front camera, and the cables it finds in the costmap
+        DeclareLaunchArgument('enable_cameras', default_value='false'),
+        DeclareLaunchArgument('cables', default_value='false'),
         # coverage needs the Nav2 nav servers; relocalization does not (it only
         # spins in place under AMCL), so it can bring up a much lighter stack.
         DeclareLaunchArgument('with_nav', default_value='true'),
@@ -111,9 +114,12 @@ def generate_launch_description() -> LaunchDescription:
 
     # Software GL is only forced in headless mode; with the GUI we use the
     # host's real GL stack.
-    set_env = [
+    # EXPERIMENT: OHK_GPU=1 renders on the GPU, for the camera
+    set_env = [] if os.environ.get('OHK_GPU') == '1' else [
         SetEnvironmentVariable('LIBGL_ALWAYS_SOFTWARE', '1', condition=headless),
         SetEnvironmentVariable('GALLIUM_DRIVER', 'llvmpipe', condition=headless),
+    ]
+    set_env += [
         # rmw_fastrtps drops a service response if the server has not
         # discovered the client's response reader within 100 ms (the Fast DDS
         # default), and Nav2 Jazzy's lifecycle manager then waits for that
@@ -222,11 +228,21 @@ def generate_launch_description() -> LaunchDescription:
                 return []
             keepout_actions.append(RegisterEventHandler(OnShutdown(
                 on_shutdown=[OpaqueFunction(function=cleanup_tactile)])))
+        if parse_flag(context.perform_substitution(LaunchConfiguration(
+                'cables', default='false'))):
+            from oomwoo_sim_support.tactile_config import cable_layer
+            keepout_actions.append(SetLaunchConfiguration(
+                'nav2_params_file', str(build_tactile_overlay(
+                    context.perform_substitution(nav2_params),
+                    output_dir=tempfile.mkdtemp(prefix='oomwoo_cables_'),
+                    layer='cable_layer', layer_params=cable_layer()))))
         xacro_file = os.path.join(pkg_robot, 'urdf', 'robot.urdf.xacro')
         bridge_sim = os.path.join(pkg_robot, 'config', 'gz_bridge.yaml')
 
         robot_description = ParameterValue(
-            Command(['xacro ', xacro_file]), value_type=str)
+            Command(['xacro ', xacro_file, ' enable_cameras:=',
+                     LaunchConfiguration('enable_cameras', default='false')]),
+            value_type=str)
         rsp = Node(
             package='robot_state_publisher',
             executable='robot_state_publisher', output='screen',

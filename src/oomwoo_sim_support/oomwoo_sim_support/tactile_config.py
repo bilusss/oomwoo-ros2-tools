@@ -76,8 +76,28 @@ def tactile_layer() -> dict:
     }
 
 
+def cable_layer() -> dict:
+    """
+    Return a StaticLayer for the cables cable_memory keeps (oomwoo_floor_camera).
+
+    The grid is taken as a whole, so a cable that is forgotten leaves the costmap
+    too. Under the robot it is cleared: a robot that stands too close to a cable
+    must still find a way out.
+    """
+    return {
+        'plugin': 'nav2_costmap_2d::StaticLayer',
+        'enabled': True,
+        'map_topic': '/cable_memory/keep_out',
+        'map_subscribe_transient_local': True,
+        'use_maximum': True,
+        'footprint_clearing_enabled': True,
+        'transform_tolerance': 5.0,
+    }
+
+
 def build_tactile_overlay(nav_params_file: str | Path, *,
-                          output_dir: str | Path) -> Path:
+                          output_dir: str | Path, layer: str = LAYER,
+                          layer_params: dict | None = None) -> Path:
     """Write a NEW Nav2 params file with the bump layer in the global costmap."""
     nav = yaml.safe_load(Path(nav_params_file).read_text(encoding='utf-8'))
     if not isinstance(nav, dict):
@@ -88,16 +108,16 @@ def build_tactile_overlay(nav_params_file: str | Path, *,
             plugins = list(params['plugins'])
         except (KeyError, TypeError) as ex:
             raise ValueError(f'missing {costmap} plugins') from ex
-        if LAYER in plugins or LAYER in params:
-            raise ValueError(f'{costmap} already has a {LAYER}')
+        if layer in plugins or layer in params:
+            raise ValueError(f'{costmap} already has a {layer}')
         # before the first inflation layer, so the contacts are inflated too
         inflation = [i for i, name in enumerate(plugins)
                      if 'InflationLayer' in str(
                          (params.get(name) or {}).get('plugin', ''))]
         at = inflation[0] if inflation else len(plugins)
-        plugins.insert(at, LAYER)
+        plugins.insert(at, layer)
         params['plugins'] = plugins
-        params[LAYER] = tactile_layer()
+        params[layer] = layer_params or tactile_layer()
     target = Path(output_dir)
     if not target.is_dir():
         raise ValueError('output directory must exist')

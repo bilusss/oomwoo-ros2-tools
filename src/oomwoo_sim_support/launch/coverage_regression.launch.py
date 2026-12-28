@@ -107,7 +107,13 @@ def generate_launch_description() -> LaunchDescription:
         # tactile_map:=<file>: keep the contacts across runs (bump_map map_file)
         DeclareLaunchArgument('tactile_map', default_value=''),
         DeclareLaunchArgument('tactile_disc', default_value='0.10'),
+        # EXPERIMENT: cables:=true keeps Nav2 and the planner away from the cables
+        # in /cable_memory/grid (instead of the bump map); who publishes them is
+        # started beside this launch
+        DeclareLaunchArgument('enable_cameras', default_value='false'),
+        DeclareLaunchArgument('cables', default_value='false'),
     ]
+    cables = LaunchConfiguration('cables')
     coverage_source = LaunchConfiguration('coverage_source')
     robot_radius = ParameterValue(
         LaunchConfiguration('robot_radius'), value_type=float)
@@ -133,6 +139,8 @@ def generate_launch_description() -> LaunchDescription:
             'tactile': LaunchConfiguration('tactile'),
             'tactile_map': LaunchConfiguration('tactile_map'),
             'tactile_disc': LaunchConfiguration('tactile_disc'),
+            'enable_cameras': LaunchConfiguration('enable_cameras'),
+            'cables': cables,
         }.items())
 
     coverage_meter = Node(
@@ -184,14 +192,23 @@ def generate_launch_description() -> LaunchDescription:
                      'use_bump_map': ParameterValue(PythonExpression(
                          ["str(__import__('oomwoo_sim_support.tactile_config', "
                           "fromlist=['parse_flag']).parse_flag('",
-                          LaunchConfiguration('tactile'), "'))"]),
+                          LaunchConfiguration('tactile'), "') or '", cables,
+                          "' == 'true')"]),
                          value_type=bool),
-                     'bump_map_margin': MAP_MARGIN,
+                     # a cable counts next to a wall too
+                     'bump_map_margin': ParameterValue(PythonExpression(
+                         ["0.0 if '", cables, "' == 'true' else ", str(MAP_MARGIN)]),
+                         value_type=float),
                      'use_sim_time': True}],
         remappings=[('map', '/map'),
                     ('coverage_ratio', ['/', coverage_source, '/ratio']),
                     ('covered_grid', ['/', coverage_source, '/covered_grid']),
-                    ('bump_map', '/bump_map'),
+                    ('bump_map', PythonExpression(
+                        ["'/cable_memory/grid' if '", cables,
+                         "' == 'true' else '/bump_map'"])),
+                    ('bump_map/forget', PythonExpression(
+                        ["'/cable_memory/forget' if '", cables,
+                         "' == 'true' else '/bump_map/forget'"])),
                     ('navigate_to_pose', '/navigate_to_pose'),
                     ('keepout_filter_mask', KEEPOUT_MASK_TOPIC)])
 
