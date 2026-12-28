@@ -1,0 +1,44 @@
+{
+  "name": "job4",
+  "kit_ref": "m11",
+  "arms": [
+    {
+      "inst": "1",
+      "ref": "71a81fd286cc16803e82527f9f0eb29f5194dad1",
+      "args": "",
+      "probe": ""
+    },
+    {
+      "inst": "2",
+      "ref": "bc5d0c3c17bef1ffbb5f10f9919a1d7f62cd18eb",
+      "args": "",
+      "probe": ""
+    }
+  ],
+  "cases": [
+    {
+      "label": "lr_reactive",
+      "world": "living_room",
+      "executor": "reactive",
+      "runs": 12
+    },
+    {
+      "label": "lr_nav2",
+      "world": "living_room",
+      "executor": "nav2",
+      "runs": 8
+    },
+    {
+      "label": "tr_reactive",
+      "world": "test_room",
+      "executor": "reactive",
+      "runs": 8
+    },
+    {
+      "label": "tr_nav2",
+      "world": "test_room",
+      "executor": "nav2",
+      "runs": 6
+    }
+  ]
+}

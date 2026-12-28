@@ -1,12 +1,18 @@
 {
-  "name": "job3",
+  "name": "job4",
   "kit_ref": "m11",
   "arms": [
     {
       "inst": "1",
+      "ref": "71a81fd286cc16803e82527f9f0eb29f5194dad1",
+      "args": "",
+      "probe": ""
+    },
+    {
+      "inst": "2",
       "ref": "bc5d0c3c17bef1ffbb5f10f9919a1d7f62cd18eb",
       "args": "",
-      "probe": "default"
+      "probe": ""
     }
   ],
   "cases": [
@@ -14,43 +20,25 @@
       "label": "lr_reactive",
       "world": "living_room",
       "executor": "reactive",
-      "runs": 5
+      "runs": 12
     },
     {
       "label": "lr_nav2",
       "world": "living_room",
       "executor": "nav2",
-      "runs": 4
+      "runs": 8
     },
     {
       "label": "tr_reactive",
       "world": "test_room",
       "executor": "reactive",
-      "runs": 3
+      "runs": 8
     },
     {
       "label": "tr_nav2",
       "world": "test_room",
       "executor": "nav2",
-      "runs": 3
-    },
-    {
-      "label": "a9a72d277_r",
-      "world": "sd:sd_9a72d277",
-      "executor": "reactive",
-      "runs": 2
-    },
-    {
-      "label": "a4622525a_r",
-      "world": "sd:sd_4622525a",
-      "executor": "reactive",
-      "runs": 2
-    },
-    {
-      "label": "aac7ce973_r",
-      "world": "sd:sd_ac7ce973",
-      "executor": "reactive",
-      "runs": 2
+      "runs": 6
     }
   ]
 }
