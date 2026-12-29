@@ -295,7 +295,8 @@ class CoveragePlanner(Node):
         # next costmap update and the plan after that, up to 1.5 s later. So the
         # goal is dropped when the base is about to come closer than
         # bump_stop_radius to a contact, or when the waypoint has come to lie at
-        # one. The robot backs off for bump_stop_sec, so that Nav2 has room to
+        # one. The robot backs off for bump_stop_sec (twice and three times as
+        # long at the next stops in the same place), so that Nav2 has room to
         # turn away, and the next goal is sent half a second later, when the
         # costmap has the contact.
         self.declare_parameter('bump_stop_sec', 0.6)         # s, 0 = no stops
@@ -304,7 +305,7 @@ class CoveragePlanner(Node):
         self.bump_stop_radius = self.get_parameter('bump_stop_radius').value
         self.back_until = None              # backing off after such a stop
         self.hold_until = None              # then standing still
-        self._stops = (None, 0)             # waypoint, stops on the way to it
+        self._stops = (0.0, 0.0, None, 0)   # where, when last, how often
         self._cmd = (0.0, 0.0)              # what drives the base now, m/s, rad/s
         self._cmd_t = None
         self.bump_pts = np.zeros((0, 2))    # contacts the map does not explain
@@ -1097,6 +1098,8 @@ class CoveragePlanner(Node):
                 tw.linear.x, tw.angular.z = _escape_cmd(
                     self.escape_sec - left, self.escape_sec, self.escape_speed,
                     self._escape_az, self.escape_turn_in_place)
+                if tw.linear.x < 0.0 and self._backs_into_contact(tw):
+                    tw.linear.x = 0.0
                 self.cmd_pub.publish(tw)
                 return
             self.cmd_pub.publish(tw)    # zero twist: stop cleanly
@@ -1143,12 +1146,10 @@ class CoveragePlanner(Node):
         if self.hold_until is not None:
             now, tw = self.get_clock().now(), Twist()
             if now < self.hold_until:
-                pose = self._robot_pose()
-                if self.back_until is not None and now < self.back_until \
-                        and pose is not None \
-                        and not _meets_contact(self.bump_pts, pose, -0.1, 0.0,
-                                               self.bump_stop_radius):
+                if self.back_until is not None and now < self.back_until:
                     tw.linear.x = -0.1
+                    if self._backs_into_contact(tw):
+                        tw.linear.x = 0.0
                 self.cmd_pub.publish(tw)    # Nav2 needs a moment to cancel, too
                 return
             self.hold_until = self.back_until = None
@@ -1169,41 +1170,52 @@ class CoveragePlanner(Node):
                 and self.get_clock().now() >= self.next_send:
             self._send_next()
 
+    def _backs_into_contact(self, tw) -> bool:
+        """Return True if reversing with tw brings the robot onto a known contact."""
+        if self.bump_stop_sec <= 0 or len(self.bump_pts) == 0:
+            return False
+        pose = self._robot_pose()
+        return pose is not None and _meets_contact(
+            self.bump_pts, pose, tw.linear.x, tw.angular.z, self.bump_stop_radius)
+
     def _stop_at_contact(self) -> bool:
         """
         Drop the goal in flight if it leads into a contact learned meanwhile.
 
         Return True when it did. The waypoint is tried again with a costmap that
-        knows the contact, and skipped after the third stop on the way to it.
+        knows the contact. After three stops in one place the robot is hemmed in
+        and there is no other way out: Nav2 may take the one it has.
         """
         if self.bump_stop_sec <= 0 or len(self.bump_pts) == 0 \
                 or self.wp_index >= len(self.cached_poses):
             return False
-        goal = self.cached_poses[self.wp_index].pose.position
-        there = self._near_bump(goal.x, goal.y)
-        pose = self._robot_pose()
-        ahead = pose is not None and self._cmd_t is not None \
-            and self._elapsed(self._cmd_t) < 0.5 and self._cmd[0] > 0.02 \
-            and _meets_contact(self.bump_pts, pose, *self._cmd,
-                               self.bump_stop_radius)
-        if not (there or ahead):
-            return False
-        self._halt()
         now = self.get_clock().now()
-        if ahead:
-            self.back_until = now + rclpy.duration.Duration(
-                seconds=self.bump_stop_sec)
-        self.hold_until = now + rclpy.duration.Duration(
-            seconds=0.5 + self.bump_stop_sec * ahead)
-        n = self._stops[1] + 1 if self._stops[0] == self.wp_index else 1
-        self._stops = (self.wp_index, n)
+        goal = self.cached_poses[self.wp_index].pose.position
+        if self._near_bump(goal.x, goal.y):
+            self.get_logger().info(
+                f'waypoint {self.wp_index}: lies at a contact; dropping its goal')
+            self._halt()                    # _advance_to_target skips it
+            self.hold_until = now + rclpy.duration.Duration(seconds=0.5)
+            return True
+        pose = self._robot_pose()
+        if pose is None or self._cmd_t is None or self._elapsed(self._cmd_t) > 0.5 \
+                or self._cmd[0] < 0.02 or not _meets_contact(
+                    self.bump_pts, pose, *self._cmd, self.bump_stop_radius):
+            return False
+        x, y, t, n = self._stops
+        if t is None or self._elapsed(t) > 60.0 \
+                or np.hypot(pose[0] - x, pose[1] - y) > 0.3:
+            x, y, n = pose[0], pose[1], 0   # another place
+        if n >= 3:
+            return False
+        n += 1
+        self._stops = (x, y, now, n)
         self.get_logger().info(
-            f'waypoint {self.wp_index}: '
-            + ('lies at a contact; dropping its goal' if there
-               else f'its goal drives into a contact; stop {n}'))
-        if not there and n >= 3:
-            self.wp_index += 1
-            self.consecutive_skips += 1
+            f'waypoint {self.wp_index}: its goal drives into a contact; stop {n}')
+        self._halt()
+        back = self.bump_stop_sec * n       # farther every time
+        self.back_until = now + rclpy.duration.Duration(seconds=back)
+        self.hold_until = now + rclpy.duration.Duration(seconds=0.5 + back)
         return True
 
     def _goal_watchdog(self) -> None:
@@ -1601,8 +1613,8 @@ def _meets_contact(pts: np.ndarray, pose, v: float, w: float, near: float,
     Return True if driving on with v, w brings a contact closer than near.
 
     Looks far metres ahead along the arc, which is half a second at cruise
-    speed. Only a contact that comes closer than it is now counts, so a robot
-    that already stands on one is free to leave.
+    speed. A contact that does not come closer than it is now, or that is well
+    under the robot already, does not count: the robot is free to leave it.
     """
     if len(pts) == 0 or v == 0.0:
         return False
@@ -1612,7 +1624,7 @@ def _meets_contact(pts: np.ndarray, pose, v: float, w: float, near: float,
     cx, cy = x + np.sign(v) * s * np.cos(turn), y + np.sign(v) * s * np.sin(turn)
     now = np.hypot(pts[:, 0] - x, pts[:, 1] - y)
     then = np.hypot(pts[:, 0, None] - cx, pts[:, 1, None] - cy).min(1)
-    return bool(np.any((then < near) & (then < now - 0.01)))
+    return bool(np.any((then < near) & (then < now - 0.01) & (now > 0.6 * near)))
 
 
 def _pt_in_zones(x: float, y: float, zones) -> bool:

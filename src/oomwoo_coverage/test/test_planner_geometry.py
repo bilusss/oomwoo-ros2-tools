@@ -344,7 +344,7 @@ def test_no_progress_skip_still_fires_under_the_bumper_reflex():
     assert published == [] and me.wp_index == 1 and me.consecutive_skips == 1
 
 
-def _escape_tick_stub(t_since_start, turn_in_place=True):
+def _escape_tick_stub(t_since_start, turn_in_place=True, bumps=()):
     """Build a stand-in for _tick with an escape that started t_since_start s ago."""
     from types import MethodType
 
@@ -362,9 +362,12 @@ def _escape_tick_stub(t_since_start, turn_in_place=True):
         escape_sec=2.5, escape_speed=-0.12, _escape_az=0.6,
         escape_turn_in_place=turn_in_place,
         escape_until=start + Duration(seconds=2.5),
+        bump_stop_sec=0.6, bump_stop_radius=0.12, _robot_pose=lambda: (0.0, 0.0, 0.0),
+        bump_pts=np.array(bumps, dtype=float).reshape(-1, 2),
         cmd_pub=SimpleNamespace(publish=published.append),
         get_clock=lambda: SimpleNamespace(
             now=lambda: start + Duration(seconds=t_since_start)))
+    me._backs_into_contact = MethodType(CoveragePlanner._backs_into_contact, me)
     return me, MethodType(CoveragePlanner._step, me), published
 
 
@@ -378,6 +381,14 @@ def test_escape_tick_backs_out_then_turns_then_stops():
     me, tick, published = _escape_tick_stub(1.3, turn_in_place=False)
     tick()
     assert (published[0].linear.x, published[0].angular.z) == (-0.12, 0.6)
+
+
+def test_escape_does_not_back_onto_a_known_contact():
+    for contact, v in (((-0.18, 0.0), 0.0), ((0.18, 0.0), -0.12), ((-0.05, 0.0), -0.12)):
+        _, tick, published = _escape_tick_stub(0.5, bumps=[contact])
+        tick()
+        # the last one lies under the robot already: backing out leaves it
+        assert published[0].linear.x == v, contact
 
 
 def test_escape_backs_straight_out_then_turns_in_place():
@@ -548,7 +559,8 @@ def _goal_stub(goal_x, bumps, v=0.2, age=0.1):
         bump_stop_sec=0.6, bump_stop_radius=0.12,
         bump_pts=np.array(bumps, dtype=float).reshape(-1, 2),
         bump_clearance=0.20, cached_poses=[goal], wp_index=0, consecutive_skips=0,
-        _cmd=(v, 0.0), _cmd_t=0, _stops=(None, 0), hold_until=None, back_until=None,
+        _cmd=(v, 0.0), _cmd_t=0, _stops=(0.0, 0.0, None, 0), hold_until=None,
+        back_until=None,
         _elapsed=lambda t: age, _robot_pose=lambda: (0.0, 0.0, 0.0),
         _halt=lambda: halts.append(1),
         get_clock=lambda: SimpleNamespace(now=lambda: Time(seconds=5)),
@@ -565,12 +577,15 @@ def test_a_goal_that_drives_into_a_new_contact_is_dropped():
     assert me.wp_index == 0                 # tried again, Nav2 may know a way round
 
 
-def test_the_third_stop_on_the_way_to_a_waypoint_skips_it():
-    me, stop, _ = _goal_stub(1.0, [(0.18, 0.05)])
-    stop(), stop()
+def test_after_three_stops_in_one_place_nav2_may_go_on():
+    me, stop, halts = _goal_stub(1.0, [(0.18, 0.05)])
+    for until in (5.6, 6.2, 6.8):           # backs off farther every time
+        assert stop() and abs(me.back_until.nanoseconds * 1e-9 - until) < 1e-3
+    assert not stop() and len(halts) == 3
     assert (me.wp_index, me.consecutive_skips) == (0, 0)
-    stop()
-    assert (me.wp_index, me.consecutive_skips) == (1, 1)
+    me._robot_pose = lambda: (0.0, -0.4, 0.0)       # somewhere else
+    me.bump_pts = me.bump_pts - (0.0, 0.4)
+    assert stop() and me._stops[3] == 1
 
 
 def test_no_stop_when_the_contact_is_not_in_the_way():
