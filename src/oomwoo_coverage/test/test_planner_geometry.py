@@ -545,7 +545,8 @@ def _goal_stub(goal_x, bumps, v=0.2, age=0.1):
     goal, halts = PoseStamped(), []
     goal.pose.position.x = goal_x
     me = SimpleNamespace(
-        bump_stop_sec=0.6, bump_pts=np.array(bumps, dtype=float).reshape(-1, 2),
+        bump_stop_sec=0.6, bump_stop_radius=0.12,
+        bump_pts=np.array(bumps, dtype=float).reshape(-1, 2),
         bump_clearance=0.20, cached_poses=[goal], wp_index=0, consecutive_skips=0,
         _cmd=(v, 0.0), _cmd_t=0, _stops=(None, 0), hold_until=None, back_until=None,
         _elapsed=lambda t: age, _robot_pose=lambda: (0.0, 0.0, 0.0),

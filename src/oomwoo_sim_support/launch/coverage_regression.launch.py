@@ -107,6 +107,9 @@ def generate_launch_description() -> LaunchDescription:
         # tactile_map:=<file>: keep the contacts across runs (bump_map map_file)
         DeclareLaunchArgument('tactile_map', default_value=''),
         DeclareLaunchArgument('tactile_disc', default_value='0.10'),
+        # bump_stop_sec:=0 leaves a Nav2 goal alone that drives into a contact
+        # the robot has learned on the way (for A/B)
+        DeclareLaunchArgument('bump_stop_sec', default_value='0.6'),
         # EXPERIMENT: cables:=true keeps Nav2 and the planner away from the cables
         # in /cable_memory/grid (instead of the bump map); who publishes them is
         # started beside this launch
@@ -197,6 +200,12 @@ def generate_launch_description() -> LaunchDescription:
                           LaunchConfiguration('tactile'), "') or '", cables,
                           "' == 'true')"]),
                          value_type=bool),
+                     'bump_stop_sec': ParameterValue(
+                         LaunchConfiguration('bump_stop_sec'), value_type=float),
+                     # the body may be over a cable, the wheels may not
+                     'bump_stop_radius': ParameterValue(PythonExpression(
+                         ["0.12 if '", cables, "' == 'true' else 0.17"]),
+                         value_type=float),
                      # a cable counts next to a wall too
                      'bump_map_margin': ParameterValue(PythonExpression(
                          ["0.0 if '", cables, "' == 'true' else ", str(MAP_MARGIN)]),

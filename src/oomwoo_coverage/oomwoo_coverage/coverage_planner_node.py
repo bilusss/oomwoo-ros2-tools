@@ -293,12 +293,15 @@ class CoveragePlanner(Node):
         self.bump_map_margin = self.get_parameter('bump_map_margin').value
         # A contact learned while a Nav2 goal is in flight reaches Nav2 with its
         # next costmap update and the plan after that, up to 1.5 s later. So the
-        # goal is dropped when the base is about to bring its wheels onto a
-        # contact, or when the waypoint has come to lie at one. The robot backs
-        # off for bump_stop_sec, so that Nav2 has room to turn away, and the next
-        # goal is sent half a second later, when the costmap has the contact.
+        # goal is dropped when the base is about to come closer than
+        # bump_stop_radius to a contact, or when the waypoint has come to lie at
+        # one. The robot backs off for bump_stop_sec, so that Nav2 has room to
+        # turn away, and the next goal is sent half a second later, when the
+        # costmap has the contact.
         self.declare_parameter('bump_stop_sec', 0.6)         # s, 0 = no stops
+        self.declare_parameter('bump_stop_radius', 0.17)     # m, the body
         self.bump_stop_sec = self.get_parameter('bump_stop_sec').value
+        self.bump_stop_radius = self.get_parameter('bump_stop_radius').value
         self.back_until = None              # backing off after such a stop
         self.hold_until = None              # then standing still
         self._stops = (None, 0)             # waypoint, stops on the way to it
@@ -1144,7 +1147,7 @@ class CoveragePlanner(Node):
                 if self.back_until is not None and now < self.back_until \
                         and pose is not None \
                         and not _meets_contact(self.bump_pts, pose, -0.1, 0.0,
-                                               0.6 * self.bump_clearance):
+                                               self.bump_stop_radius):
                     tw.linear.x = -0.1
                 self.cmd_pub.publish(tw)    # Nav2 needs a moment to cancel, too
                 return
@@ -1182,7 +1185,7 @@ class CoveragePlanner(Node):
         ahead = pose is not None and self._cmd_t is not None \
             and self._elapsed(self._cmd_t) < 0.5 and self._cmd[0] > 0.02 \
             and _meets_contact(self.bump_pts, pose, *self._cmd,
-                               0.6 * self.bump_clearance)
+                               self.bump_stop_radius)
         if not (there or ahead):
             return False
         self._halt()
