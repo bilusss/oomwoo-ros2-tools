@@ -291,6 +291,9 @@ class CoveragePlanner(Node):
         self.use_bump_map = self.get_parameter('use_bump_map').value
         self.bump_clearance = self.get_parameter('bump_clearance').value
         self.bump_map_margin = self.get_parameter('bump_map_margin').value
+        # For things that must not be touched, such as cables. A bumper contact
+        # is better left to the escapes: with this on the robot stayed in contact
+        # a third longer (off by default).
         # A contact learned while a Nav2 goal is in flight reaches Nav2 with its
         # next costmap update and the plan after that, up to 1.5 s later. So the
         # goal is dropped when the base is about to come closer than
@@ -299,8 +302,8 @@ class CoveragePlanner(Node):
         # long at the next stops in the same place), so that Nav2 has room to
         # turn away, and the next goal is sent half a second later, when the
         # costmap has the contact.
-        self.declare_parameter('bump_stop_sec', 0.6)         # s, 0 = no stops
-        self.declare_parameter('bump_stop_radius', 0.17)     # m, the body
+        self.declare_parameter('bump_stop_sec', 0.0)         # s, 0 = no stops
+        self.declare_parameter('bump_stop_radius', 0.12)     # m, wheels and brush
         self.bump_stop_sec = self.get_parameter('bump_stop_sec').value
         self.bump_stop_radius = self.get_parameter('bump_stop_radius').value
         self.back_until = None              # backing off after such a stop
