@@ -19,6 +19,7 @@ import numpy as np
 
 from oomwoo_coverage.coverage_planner_node import (
     _approaches_contact,
+    _contact_ahead,
     _contiguous_runs,
     _decompose_cells,
     _dilate,
@@ -515,6 +516,66 @@ def test_no_handover_while_a_bumper_is_pressed():
     tick()
     assert sent == []
     assert len(published) == 1 and published[0].linear.x == 0.3
+
+
+def test_contact_ahead_is_in_front_of_the_wheels_and_close():
+    pose = (1.0, 1.0, np.pi / 2)            # looks along +y
+    assert _contact_ahead(np.array([[1.05, 1.15]]), pose, 0.2)
+    assert not _contact_ahead(np.array([[1.05, 0.85]]), pose, 0.2)      # behind
+    assert not _contact_ahead(np.array([[1.15, 1.05]]), pose, 0.2)      # beside
+    assert not _contact_ahead(np.array([[1.0, 1.25]]), pose, 0.2)       # farther
+    assert not _contact_ahead(np.zeros((0, 2)), pose, 0.2)
+
+
+def _goal_stub(goal_x, bumps, v=0.2, age=0.1):
+    """Build a CoveragePlanner stand-in with a Nav2 goal at (goal_x, 0) in flight."""
+    from types import MethodType
+
+    from geometry_msgs.msg import PoseStamped
+    from oomwoo_coverage.coverage_planner_node import CoveragePlanner
+    from rclpy.time import Time
+
+    goal, halts = PoseStamped(), []
+    goal.pose.position.x = goal_x
+    me = SimpleNamespace(
+        bump_stop_sec=0.6, bump_pts=np.array(bumps, dtype=float).reshape(-1, 2),
+        bump_clearance=0.20, cached_poses=[goal], wp_index=0, consecutive_skips=0,
+        _cmd_v=v, _cmd_t=0, _stops=(None, 0), hold_until=None,
+        _elapsed=lambda t: age, _robot_pose=lambda: (0.0, 0.0, 0.0),
+        _halt=lambda: halts.append(1),
+        get_clock=lambda: SimpleNamespace(now=lambda: Time(seconds=5)),
+        get_logger=lambda: SimpleNamespace(info=lambda *a, **k: None))
+    me._near_bump = MethodType(CoveragePlanner._near_bump, me)
+    return me, MethodType(CoveragePlanner._stop_at_contact, me), halts
+
+
+def test_a_goal_that_drives_into_a_new_contact_is_dropped():
+    me, stop, halts = _goal_stub(1.0, [(0.18, 0.05)])
+    assert stop() and halts == [1]
+    assert me.hold_until.nanoseconds == int(5.6e9)
+    assert me.wp_index == 0                 # tried again, Nav2 may know a way round
+
+
+def test_the_third_stop_on_the_way_to_a_waypoint_skips_it():
+    me, stop, _ = _goal_stub(1.0, [(0.18, 0.05)])
+    stop(), stop()
+    assert (me.wp_index, me.consecutive_skips) == (0, 0)
+    stop()
+    assert (me.wp_index, me.consecutive_skips) == (1, 1)
+
+
+def test_no_stop_when_the_contact_is_not_in_the_way():
+    # beside the robot, farther than the clearance, turning in place, old command, none
+    for bumps, v, age in (([(0.05, 0.16)], 0.2, 0.1), ([(0.3, 0.0)], 0.2, 0.1),
+                          ([(0.18, 0.05)], 0.0, 0.1), ([(0.18, 0.05)], 0.2, 0.6), ([], 0.2, 0.1)):
+        _, stop, halts = _goal_stub(1.0, bumps, v, age)
+        assert not stop() and halts == []
+
+
+def test_a_goal_that_lies_at_a_new_contact_is_dropped():
+    me, stop, halts = _goal_stub(1.0, [(1.1, 0.0)], v=0.0)
+    assert stop() and halts == [1]
+    assert me.consecutive_skips == 0        # _advance_to_target skips the waypoint
 
 
 def _bump_map_stub(frame='map'):
