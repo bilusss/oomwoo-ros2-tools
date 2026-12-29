@@ -295,9 +295,10 @@ class CoveragePlanner(Node):
         # next costmap update and the plan after that, up to 1.5 s later. So the
         # goal is dropped when the base is about to come closer than
         # bump_stop_radius to a contact, or when the waypoint has come to lie at
-        # one. The robot backs off for bump_stop_sec, so that Nav2 has room to
-        # turn away, and the next goal is sent half a second later, when the
-        # costmap has the contact.
+        # one. The robot backs off for bump_stop_sec (twice and three times as
+        # long at the next stops on the way to the same waypoint), so that Nav2
+        # has room to turn away, and the next goal is sent half a second later,
+        # when the costmap has the contact.
         self.declare_parameter('bump_stop_sec', 0.6)         # s, 0 = no stops
         self.declare_parameter('bump_stop_radius', 0.17)     # m, the body
         self.bump_stop_sec = self.get_parameter('bump_stop_sec').value
@@ -1189,14 +1190,13 @@ class CoveragePlanner(Node):
         if not (there or ahead):
             return False
         self._halt()
-        now = self.get_clock().now()
-        if ahead:
-            self.back_until = now + rclpy.duration.Duration(
-                seconds=self.bump_stop_sec)
-        self.hold_until = now + rclpy.duration.Duration(
-            seconds=0.5 + self.bump_stop_sec * ahead)
         n = self._stops[1] + 1 if self._stops[0] == self.wp_index else 1
         self._stops = (self.wp_index, n)
+        now = self.get_clock().now()
+        back = self.bump_stop_sec * n * ahead       # farther every time
+        if ahead:
+            self.back_until = now + rclpy.duration.Duration(seconds=back)
+        self.hold_until = now + rclpy.duration.Duration(seconds=0.5 + back)
         self.get_logger().info(
             f'waypoint {self.wp_index}: '
             + ('lies at a contact; dropping its goal' if there

@@ -569,6 +569,7 @@ def test_the_third_stop_on_the_way_to_a_waypoint_skips_it():
     me, stop, _ = _goal_stub(1.0, [(0.18, 0.05)])
     stop(), stop()
     assert (me.wp_index, me.consecutive_skips) == (0, 0)
+    assert me.back_until.nanoseconds == int(6.2e9)      # twice as far
     stop()
     assert (me.wp_index, me.consecutive_skips) == (1, 1)
 
