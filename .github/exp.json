@@ -1,15 +1,10 @@
 {
-  "name": "stop1",
+  "name": "stop2",
   "kit_ref": "m11",
   "arms": [
     {
-      "inst": "1",
-      "ref": "c46ac5faf783c1a1851aad01e0f169bcf7d2da25",
-      "args": "tactile:=true tactile_disc:=0.0 bump_stop_sec:=0.0"
-    },
-    {
-      "inst": "2",
-      "ref": "c46ac5faf783c1a1851aad01e0f169bcf7d2da25",
+      "inst": "3",
+      "ref": "c1437d93d9242ec48c1beb5e6228f0f0c07a240a",
       "args": "tactile:=true tactile_disc:=0.0"
     }
   ],
