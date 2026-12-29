@@ -548,7 +548,8 @@ def _goal_stub(goal_x, bumps, v=0.2, age=0.1):
         bump_stop_sec=0.6, bump_stop_radius=0.12,
         bump_pts=np.array(bumps, dtype=float).reshape(-1, 2),
         bump_clearance=0.20, cached_poses=[goal], wp_index=0, consecutive_skips=0,
-        _cmd=(v, 0.0), _cmd_t=0, _stops=(None, 0), hold_until=None, back_until=None,
+        _cmd=(v, 0.0), _cmd_t=0, _stops=(0.0, 0.0, None, 0), hold_until=None,
+        back_until=None,
         _elapsed=lambda t: age, _robot_pose=lambda: (0.0, 0.0, 0.0),
         _halt=lambda: halts.append(1),
         get_clock=lambda: SimpleNamespace(now=lambda: Time(seconds=5)),
@@ -565,13 +566,15 @@ def test_a_goal_that_drives_into_a_new_contact_is_dropped():
     assert me.wp_index == 0                 # tried again, Nav2 may know a way round
 
 
-def test_the_third_stop_on_the_way_to_a_waypoint_skips_it():
-    me, stop, _ = _goal_stub(1.0, [(0.18, 0.05)])
-    stop(), stop()
+def test_after_three_stops_in_one_place_nav2_may_go_on():
+    me, stop, halts = _goal_stub(1.0, [(0.18, 0.05)])
+    for until in (5.6, 6.2, 6.8):           # backs off farther every time
+        assert stop() and abs(me.back_until.nanoseconds * 1e-9 - until) < 1e-3
+    assert not stop() and len(halts) == 3
     assert (me.wp_index, me.consecutive_skips) == (0, 0)
-    assert me.back_until.nanoseconds == int(6.2e9)      # twice as far
-    stop()
-    assert (me.wp_index, me.consecutive_skips) == (1, 1)
+    me._robot_pose = lambda: (0.0, -0.4, 0.0)       # somewhere else
+    me.bump_pts = me.bump_pts - (0.0, 0.4)
+    assert stop() and me._stops[3] == 1
 
 
 def test_no_stop_when_the_contact_is_not_in_the_way():
