@@ -107,6 +107,9 @@ def generate_launch_description() -> LaunchDescription:
         # tactile_map:=<file>: keep the contacts across runs (bump_map map_file)
         DeclareLaunchArgument('tactile_map', default_value=''),
         DeclareLaunchArgument('tactile_disc', default_value='0.10'),
+        # bump_stop_sec:=0 leaves a Nav2 goal alone that drives into a contact
+        # the robot has learned on the way (for A/B)
+        DeclareLaunchArgument('bump_stop_sec', default_value='0.6'),
     ]
     coverage_source = LaunchConfiguration('coverage_source')
     robot_radius = ParameterValue(
@@ -180,6 +183,8 @@ def generate_launch_description() -> LaunchDescription:
                          LaunchConfiguration('min_transit_len'), value_type=float),
                      'max_escapes': ParameterValue(
                          LaunchConfiguration('max_escapes'), value_type=int),
+                     'bump_stop_sec': ParameterValue(
+                         LaunchConfiguration('bump_stop_sec'), value_type=float),
                      # same spellings as sim_bringup's tactile (true/false/1/0)
                      'use_bump_map': ParameterValue(PythonExpression(
                          ["str(__import__('oomwoo_sim_support.tactile_config', "

@@ -291,6 +291,22 @@ class CoveragePlanner(Node):
         self.use_bump_map = self.get_parameter('use_bump_map').value
         self.bump_clearance = self.get_parameter('bump_clearance').value
         self.bump_map_margin = self.get_parameter('bump_map_margin').value
+        # A contact learned while a Nav2 goal is in flight reaches Nav2 with its
+        # next costmap update and the plan after that, up to 1.5 s later. So the
+        # goal is dropped when the base is about to come closer than
+        # bump_stop_radius to a contact, or when the waypoint has come to lie at
+        # one. The robot backs off for bump_stop_sec, so that Nav2 has room to
+        # turn away, and the next goal is sent half a second later, when the
+        # costmap has the contact.
+        self.declare_parameter('bump_stop_sec', 0.6)         # s, 0 = no stops
+        self.declare_parameter('bump_stop_radius', 0.17)     # m, the body
+        self.bump_stop_sec = self.get_parameter('bump_stop_sec').value
+        self.bump_stop_radius = self.get_parameter('bump_stop_radius').value
+        self.back_until = None              # backing off after such a stop
+        self.hold_until = None              # then standing still
+        self._stops = (None, 0)             # waypoint, stops on the way to it
+        self._cmd = (0.0, 0.0)              # what drives the base now, m/s, rad/s
+        self._cmd_t = None
         self.bump_pts = np.zeros((0, 2))    # contacts the map does not explain
         self._bump_raw = np.zeros((0, 2))   # all of bump_map's contacts
         # Nav2 finds no path from or through the keep-out around a contact, so a
@@ -349,6 +365,7 @@ class CoveragePlanner(Node):
         if self.use_bump_map:
             self.create_subscription(
                 OccupancyGrid, 'bump_map', self._on_bump_map, latched_qos())
+            self.create_subscription(Twist, 'cmd_vel', self._on_cmd_vel, 10)
         self.nav_client = ActionClient(
             self, NavigateToPose, 'navigate_to_pose')
 
@@ -463,6 +480,11 @@ class CoveragePlanner(Node):
         keep = np.ones(len(pts), dtype=bool)
         keep[inside] = ~self.explained[cy[inside], cx[inside]]
         return pts[keep]
+
+    def _on_cmd_vel(self, msg: Twist) -> None:
+        """Remember what drives the base: Nav2's controller or this node."""
+        self._cmd = (msg.linear.x, msg.angular.z)
+        self._cmd_t = self.get_clock().now()
 
     def _near_bump(self, x: float, y: float) -> bool:
         """Return True when (x, y) is closer than bump_clearance to a contact."""
@@ -1118,6 +1140,19 @@ class CoveragePlanner(Node):
                 + rclpy.duration.Duration(seconds=self.escape_sec)
             return
 
+        if self.hold_until is not None:
+            now, tw = self.get_clock().now(), Twist()
+            if now < self.hold_until:
+                pose = self._robot_pose()
+                if self.back_until is not None and now < self.back_until \
+                        and pose is not None \
+                        and not _meets_contact(self.bump_pts, pose, -0.1, 0.0,
+                                               self.bump_stop_radius):
+                    tw.linear.x = -0.1
+                self.cmd_pub.publish(tw)    # Nav2 needs a moment to cancel, too
+                return
+            self.hold_until = self.back_until = None
+
         # Reactive executor drives sweep passes on /cmd_vel and routes only long
         # transits through Nav2 — a separate path from the per-waypoint dispatch.
         if self.exec_mode == 'reactive':
@@ -1126,12 +1161,50 @@ class CoveragePlanner(Node):
 
         # nav2 executor: per-goal watchdog, then wedge escape, then dispatch
         if self.awaiting and self.goal_deadline is not None:
-            self._goal_watchdog()
+            if not self._stop_at_contact():
+                self._goal_watchdog()
         elif self._maybe_wedge_escape():
             pass
         elif not self.awaiting \
                 and self.get_clock().now() >= self.next_send:
             self._send_next()
+
+    def _stop_at_contact(self) -> bool:
+        """
+        Drop the goal in flight if it leads into a contact learned meanwhile.
+
+        Return True when it did. The waypoint is tried again with a costmap that
+        knows the contact, and skipped after the third stop on the way to it.
+        """
+        if self.bump_stop_sec <= 0 or len(self.bump_pts) == 0 \
+                or self.wp_index >= len(self.cached_poses):
+            return False
+        goal = self.cached_poses[self.wp_index].pose.position
+        there = self._near_bump(goal.x, goal.y)
+        pose = self._robot_pose()
+        ahead = pose is not None and self._cmd_t is not None \
+            and self._elapsed(self._cmd_t) < 0.5 and self._cmd[0] > 0.02 \
+            and _meets_contact(self.bump_pts, pose, *self._cmd,
+                               self.bump_stop_radius)
+        if not (there or ahead):
+            return False
+        self._halt()
+        now = self.get_clock().now()
+        if ahead:
+            self.back_until = now + rclpy.duration.Duration(
+                seconds=self.bump_stop_sec)
+        self.hold_until = now + rclpy.duration.Duration(
+            seconds=0.5 + self.bump_stop_sec * ahead)
+        n = self._stops[1] + 1 if self._stops[0] == self.wp_index else 1
+        self._stops = (self.wp_index, n)
+        self.get_logger().info(
+            f'waypoint {self.wp_index}: '
+            + ('lies at a contact; dropping its goal' if there
+               else f'its goal drives into a contact; stop {n}'))
+        if not there and n >= 3:
+            self.wp_index += 1
+            self.consecutive_skips += 1
+        return True
 
     def _goal_watchdog(self) -> None:
         """
@@ -1243,7 +1316,8 @@ class CoveragePlanner(Node):
         """Reactive executor: drive passes on /cmd_vel, transits via Nav2."""
         # a transit (Nav2) goal may be in flight — let Nav2 finish or skip it
         if self.awaiting:
-            if self.goal_deadline is not None:
+            if self.goal_deadline is not None \
+                    and not self._stop_at_contact():
                 self._goal_watchdog()
             return
         if self._maybe_wedge_escape():
@@ -1519,6 +1593,26 @@ def _approaches_contact(pts: np.ndarray, a, b, clearance: float) -> bool:
     near = np.hypot(px - t * dx, py - t * dy)
     now = np.hypot(px, py)
     return bool(np.any((near < clearance) & (near < now - 0.02)))
+
+
+def _meets_contact(pts: np.ndarray, pose, v: float, w: float, near: float,
+                   far: float = 0.10) -> bool:
+    """
+    Return True if driving on with v, w brings a contact closer than near.
+
+    Looks far metres ahead along the arc, which is half a second at cruise
+    speed. Only a contact that comes closer than it is now counts, so a robot
+    that already stands on one is free to leave.
+    """
+    if len(pts) == 0 or v == 0.0:
+        return False
+    x, y, yaw = pose
+    s = np.linspace(0.0, far, 6)[1:]
+    turn = yaw + w / abs(v) * s / 2         # chord of the arc
+    cx, cy = x + np.sign(v) * s * np.cos(turn), y + np.sign(v) * s * np.sin(turn)
+    now = np.hypot(pts[:, 0] - x, pts[:, 1] - y)
+    then = np.hypot(pts[:, 0, None] - cx, pts[:, 1, None] - cy).min(1)
+    return bool(np.any((then < near) & (then < now - 0.01)))
 
 
 def _pt_in_zones(x: float, y: float, zones) -> bool:
