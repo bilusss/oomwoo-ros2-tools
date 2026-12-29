@@ -344,7 +344,7 @@ def test_no_progress_skip_still_fires_under_the_bumper_reflex():
     assert published == [] and me.wp_index == 1 and me.consecutive_skips == 1
 
 
-def _escape_tick_stub(t_since_start, turn_in_place=True):
+def _escape_tick_stub(t_since_start, turn_in_place=True, bumps=()):
     """Build a stand-in for _tick with an escape that started t_since_start s ago."""
     from types import MethodType
 
@@ -362,9 +362,12 @@ def _escape_tick_stub(t_since_start, turn_in_place=True):
         escape_sec=2.5, escape_speed=-0.12, _escape_az=0.6,
         escape_turn_in_place=turn_in_place,
         escape_until=start + Duration(seconds=2.5),
+        bump_stop_sec=0.6, bump_stop_radius=0.12, _robot_pose=lambda: (0.0, 0.0, 0.0),
+        bump_pts=np.array(bumps, dtype=float).reshape(-1, 2),
         cmd_pub=SimpleNamespace(publish=published.append),
         get_clock=lambda: SimpleNamespace(
             now=lambda: start + Duration(seconds=t_since_start)))
+    me._backs_into_contact = MethodType(CoveragePlanner._backs_into_contact, me)
     return me, MethodType(CoveragePlanner._step, me), published
 
 
@@ -378,6 +381,14 @@ def test_escape_tick_backs_out_then_turns_then_stops():
     me, tick, published = _escape_tick_stub(1.3, turn_in_place=False)
     tick()
     assert (published[0].linear.x, published[0].angular.z) == (-0.12, 0.6)
+
+
+def test_escape_does_not_back_onto_a_known_contact():
+    for contact, v in (((-0.18, 0.0), 0.0), ((0.18, 0.0), -0.12), ((-0.05, 0.0), -0.12)):
+        _, tick, published = _escape_tick_stub(0.5, bumps=[contact])
+        tick()
+        # the last one lies under the robot already: backing out leaves it
+        assert published[0].linear.x == v, contact
 
 
 def test_escape_backs_straight_out_then_turns_in_place():
