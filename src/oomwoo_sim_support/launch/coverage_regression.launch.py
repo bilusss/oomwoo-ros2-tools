@@ -111,6 +111,7 @@ def generate_launch_description() -> LaunchDescription:
         # in /cable_memory/grid (instead of the bump map); who publishes them is
         # started beside this launch
         DeclareLaunchArgument('enable_cameras', default_value='false'),
+        DeclareLaunchArgument('torch', default_value='false'),
         DeclareLaunchArgument('cables', default_value='false'),
     ]
     cables = LaunchConfiguration('cables')
@@ -140,6 +141,7 @@ def generate_launch_description() -> LaunchDescription:
             'tactile_map': LaunchConfiguration('tactile_map'),
             'tactile_disc': LaunchConfiguration('tactile_disc'),
             'enable_cameras': LaunchConfiguration('enable_cameras'),
+            'torch': LaunchConfiguration('torch'),
             'cables': cables,
         }.items())
 

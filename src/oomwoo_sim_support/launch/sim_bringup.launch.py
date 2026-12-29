@@ -94,6 +94,7 @@ def generate_launch_description() -> LaunchDescription:
         DeclareLaunchArgument('tactile_disc', default_value='0.10'),
         # EXPERIMENT: the front camera, and the cables it finds in the costmap
         DeclareLaunchArgument('enable_cameras', default_value='false'),
+        DeclareLaunchArgument('torch', default_value='false'),
         DeclareLaunchArgument('cables', default_value='false'),
         # coverage needs the Nav2 nav servers; relocalization does not (it only
         # spins in place under AMCL), so it can bring up a much lighter stack.
@@ -241,7 +242,8 @@ def generate_launch_description() -> LaunchDescription:
 
         robot_description = ParameterValue(
             Command(['xacro ', xacro_file, ' enable_cameras:=',
-                     LaunchConfiguration('enable_cameras', default='false')]),
+                     LaunchConfiguration('enable_cameras', default='false'),
+                     ' torch:=', LaunchConfiguration('torch', default='false')]),
             value_type=str)
         rsp = Node(
             package='robot_state_publisher',

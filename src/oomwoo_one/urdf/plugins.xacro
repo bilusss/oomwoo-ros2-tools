@@ -30,6 +30,8 @@
   <xacro:arg name="enable_tof" default="true"/>
   <xacro:arg name="enable_cameras" default="false"/>
   <xacro:arg name="enable_imu" default="true"/>
+  <!-- EXPERIMENT: the two white LEDs beside the camera, for runs in the dark -->
+  <xacro:arg name="torch" default="false"/>
 
   <gazebo>
     <plugin filename="gz-sim-diff-drive-system" name="gz::sim::systems::DiffDrive">
@@ -287,6 +289,25 @@
 
   <xacro:if value="${'$(arg enable_cameras)' == 'true'}">
     <xacro:camera_plugin/>
+  </xacro:if>
+
+  <xacro:macro name="led" params="name side">
+    <gazebo reference="base_footprint">
+      <light name="${name}" type="spot">
+        <pose>0.178 ${side * 0.08} 0.055 0 -1.31 ${side * 0.52}</pose>
+        <diffuse>1 0.98 0.94 1</diffuse>
+        <specular>0.6 0.6 0.6 1</specular>
+        <intensity>1.2</intensity>
+        <attenuation><range>4</range><constant>0.25</constant><linear>0.8</linear><quadratic>6</quadratic></attenuation>
+        <direction>0 0 -1</direction>
+        <spot><inner_angle>1.4</inner_angle><outer_angle>2.6</outer_angle><falloff>1</falloff></spot>
+        <cast_shadows>true</cast_shadows>
+      </light>
+    </gazebo>
+  </xacro:macro>
+  <xacro:if value="${'$(arg torch)' == 'true'}">
+    <xacro:led name="torch_left" side="1"/>
+    <xacro:led name="torch_right" side="-1"/>
   </xacro:if>
 
   <!-- IMU: 6-axis (gyro + accelerometer) at imu_link, near the body center. gz
