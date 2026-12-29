@@ -293,14 +293,16 @@ class CoveragePlanner(Node):
         self.bump_map_margin = self.get_parameter('bump_map_margin').value
         # A contact learned while a Nav2 goal is in flight reaches Nav2 with its
         # next costmap update and the plan after that, up to 1.5 s later. So the
-        # goal is dropped when the robot drives at a contact closer than
-        # bump_clearance, or when the waypoint has come to lie at one, and the
-        # next goal is sent this much later, when the costmap has the contact.
-        self.declare_parameter('bump_stop_sec', 0.6)         # s, 0 = off
+        # goal is dropped when the base is about to bring its wheels onto a
+        # contact, or when the waypoint has come to lie at one. The robot backs
+        # off for bump_stop_sec, so that Nav2 has room to turn away, and the next
+        # goal is sent half a second later, when the costmap has the contact.
+        self.declare_parameter('bump_stop_sec', 0.6)         # s, 0 = no stops
         self.bump_stop_sec = self.get_parameter('bump_stop_sec').value
-        self.hold_until = None              # standing still after such a stop
+        self.back_until = None              # backing off after such a stop
+        self.hold_until = None              # then standing still
         self._stops = (None, 0)             # waypoint, stops on the way to it
-        self._cmd_v = 0.0                   # what drives the base now, m/s
+        self._cmd = (0.0, 0.0)              # what drives the base now, m/s, rad/s
         self._cmd_t = None
         self.bump_pts = np.zeros((0, 2))    # contacts the map does not explain
         self._bump_raw = np.zeros((0, 2))   # all of bump_map's contacts
@@ -478,7 +480,8 @@ class CoveragePlanner(Node):
 
     def _on_cmd_vel(self, msg: Twist) -> None:
         """Remember what drives the base: Nav2's controller or this node."""
-        self._cmd_v, self._cmd_t = msg.linear.x, self.get_clock().now()
+        self._cmd = (msg.linear.x, msg.angular.z)
+        self._cmd_t = self.get_clock().now()
 
     def _near_bump(self, x: float, y: float) -> bool:
         """Return True when (x, y) is closer than bump_clearance to a contact."""
@@ -1135,11 +1138,17 @@ class CoveragePlanner(Node):
             return
 
         if self.hold_until is not None:
-            if self.get_clock().now() < self.hold_until:
-                # Nav2 needs a moment to cancel and may still command something
-                self.cmd_pub.publish(Twist())
+            now, tw = self.get_clock().now(), Twist()
+            if now < self.hold_until:
+                pose = self._robot_pose()
+                if self.back_until is not None and now < self.back_until \
+                        and pose is not None \
+                        and not _meets_contact(self.bump_pts, pose, -0.1, 0.0,
+                                               0.6 * self.bump_clearance):
+                    tw.linear.x = -0.1
+                self.cmd_pub.publish(tw)    # Nav2 needs a moment to cancel, too
                 return
-            self.hold_until = None
+            self.hold_until = self.back_until = None
 
         # Reactive executor drives sweep passes on /cmd_vel and routes only long
         # transits through Nav2 — a separate path from the per-waypoint dispatch.
@@ -1169,17 +1178,20 @@ class CoveragePlanner(Node):
             return False
         goal = self.cached_poses[self.wp_index].pose.position
         there = self._near_bump(goal.x, goal.y)
-        if not there:
-            if self._cmd_t is None or self._cmd_v < 0.02 \
-                    or self._elapsed(self._cmd_t) > 0.5:
-                return False
-            pose = self._robot_pose()
-            if pose is None or not _contact_ahead(
-                    self.bump_pts, pose, self.bump_clearance):
-                return False
+        pose = self._robot_pose()
+        ahead = pose is not None and self._cmd_t is not None \
+            and self._elapsed(self._cmd_t) < 0.5 and self._cmd[0] > 0.02 \
+            and _meets_contact(self.bump_pts, pose, *self._cmd,
+                               0.6 * self.bump_clearance)
+        if not (there or ahead):
+            return False
         self._halt()
-        self.hold_until = self.get_clock().now() \
-            + rclpy.duration.Duration(seconds=self.bump_stop_sec)
+        now = self.get_clock().now()
+        if ahead:
+            self.back_until = now + rclpy.duration.Duration(
+                seconds=self.bump_stop_sec)
+        self.hold_until = now + rclpy.duration.Duration(
+            seconds=0.5 + self.bump_stop_sec * ahead)
         n = self._stops[1] + 1 if self._stops[0] == self.wp_index else 1
         self._stops = (self.wp_index, n)
         self.get_logger().info(
@@ -1580,16 +1592,24 @@ def _approaches_contact(pts: np.ndarray, a, b, clearance: float) -> bool:
     return bool(np.any((near < clearance) & (near < now - 0.02)))
 
 
-def _contact_ahead(pts: np.ndarray, pose, reach: float) -> bool:
-    """Return True if a contact is closer than reach, in front of the wheels."""
-    if len(pts) == 0:
+def _meets_contact(pts: np.ndarray, pose, v: float, w: float, near: float,
+                   far: float = 0.10) -> bool:
+    """
+    Return True if driving on with v, w brings a contact closer than near.
+
+    Looks far metres ahead along the arc, which is half a second at cruise
+    speed. Only a contact that comes closer than it is now counts, so a robot
+    that already stands on one is free to leave.
+    """
+    if len(pts) == 0 or v == 0.0:
         return False
     x, y, yaw = pose
-    px, py = pts[:, 0] - x, pts[:, 1] - y
-    ahead = np.cos(yaw) * px + np.sin(yaw) * py
-    side = np.cos(yaw) * py - np.sin(yaw) * px
-    return bool(np.any((ahead > 0.0) & (np.abs(side) < 0.6 * reach)
-                       & (np.hypot(px, py) < reach)))
+    s = np.linspace(0.0, far, 6)[1:]
+    turn = yaw + w / abs(v) * s / 2         # chord of the arc
+    cx, cy = x + np.sign(v) * s * np.cos(turn), y + np.sign(v) * s * np.sin(turn)
+    now = np.hypot(pts[:, 0] - x, pts[:, 1] - y)
+    then = np.hypot(pts[:, 0, None] - cx, pts[:, 1, None] - cy).min(1)
+    return bool(np.any((then < near) & (then < now - 0.01)))
 
 
 def _pt_in_zones(x: float, y: float, zones) -> bool:
