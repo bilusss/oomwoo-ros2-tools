@@ -1,13 +1,93 @@
 {
-  "name": "dock2",
+  "name": "seek2",
   "kit_ref": "m11",
   "arms": [
     {
       "inst": "1",
-      "ref": "2f0732f5d088b4d6b8c28cfaaa7590db4fa9969a"
+      "ref": "afc474ceb06a5fdebf3681d2c7b6e4c2d2ea58da"
     }
   ],
   "cases": [
+    {
+      "label": "s9a72d277",
+      "world": "sd:sd_9a72d277",
+      "executor": "reactive",
+      "runs": 1,
+      "script": "gh_seek_run.sh",
+      "args": ""
+    },
+    {
+      "label": "sd41feb2e",
+      "world": "sd:sd_d41feb2e",
+      "executor": "reactive",
+      "runs": 1,
+      "script": "gh_seek_run.sh",
+      "args": ""
+    },
+    {
+      "label": "s4622525a",
+      "world": "sd:sd_4622525a",
+      "executor": "reactive",
+      "runs": 1,
+      "script": "gh_seek_run.sh",
+      "args": ""
+    },
+    {
+      "label": "s01e6ff14",
+      "world": "sd:sd_01e6ff14",
+      "executor": "reactive",
+      "runs": 1,
+      "script": "gh_seek_run.sh",
+      "args": ""
+    },
+    {
+      "label": "sc75a7f14",
+      "world": "sd:sd_c75a7f14",
+      "executor": "reactive",
+      "runs": 1,
+      "script": "gh_seek_run.sh",
+      "args": ""
+    },
+    {
+      "label": "s4a785828",
+      "world": "sd:sd_4a785828",
+      "executor": "reactive",
+      "runs": 1,
+      "script": "gh_seek_run.sh",
+      "args": ""
+    },
+    {
+      "label": "s9f259b03",
+      "world": "sd:sd_9f259b03",
+      "executor": "reactive",
+      "runs": 1,
+      "script": "gh_seek_run.sh",
+      "args": ""
+    },
+    {
+      "label": "s43f2fe58",
+      "world": "sd:sd_43f2fe58",
+      "executor": "reactive",
+      "runs": 1,
+      "script": "gh_seek_run.sh",
+      "args": ""
+    },
+    {
+      "label": "sac7ce973",
+      "world": "sd:sd_ac7ce973",
+      "executor": "reactive",
+      "runs": 1,
+      "script": "gh_seek_run.sh",
+      "args": ""
+    },
+    {
+      "label": "sf9cb46b7",
+      "world": "sd:sd_f9cb46b7",
+      "executor": "reactive",
+      "runs": 1,
+      "script": "gh_seek_run.sh",
+      "args": ""
+    },
     {
       "label": "a9a72d277_r",
       "world": "sd:sd_9a72d277",
@@ -52,7 +132,7 @@
       "label": "a4a785828_r",
       "world": "sd:sd_4a785828",
       "executor": "reactive",
-      "runs": 1,
+      "runs": 3,
       "script": "gh_dock_run.sh",
       "args": "battery_charge_w:=120.0"
     },
@@ -68,7 +148,7 @@
       "label": "a43f2fe58_r",
       "world": "sd:sd_43f2fe58",
       "executor": "reactive",
-      "runs": 1,
+      "runs": 3,
       "script": "gh_dock_run.sh",
       "args": "battery_charge_w:=120.0"
     },
@@ -84,34 +164,9 @@
       "label": "af9cb46b7_r",
       "world": "sd:sd_f9cb46b7",
       "executor": "reactive",
-      "runs": 1,
+      "runs": 3,
       "script": "gh_dock_run.sh",
       "args": "battery_charge_w:=120.0"
-    },
-    {
-      "label": "tr_reactive",
-      "world": "test_room",
-      "executor": "reactive",
-      "runs": 2,
-      "script": "gh_dock_run.sh",
-      "args": "battery_charge_w:=120.0"
-    },
-    {
-      "label": "tr_nav2",
-      "world": "test_room",
-      "executor": "nav2",
-      "runs": 2,
-      "script": "gh_dock_run.sh",
-      "args": "battery_charge_w:=120.0"
-    },
-    {
-      "label": "tr_commands",
-      "world": "test_room",
-      "executor": "reactive",
-      "runs": 2,
-      "script": "gh_dock_run.sh",
-      "args": "battery_charge_w:=120.0",
-      "probe": "--commands 60:pause 75:start 120:dock 200:start 260:dock 275:start"
     }
   ]
 }
