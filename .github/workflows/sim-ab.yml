@@ -32,9 +32,10 @@ jobs:
                                   'args': (arm.get('args', '') + ' ' + c.get('args', '')).strip(),
                                   'label': c['label'], 'world': c['world'],
                                   'executor': c['executor'], 'seq': seq,
-                                  'probe': arm.get('probe', ''),
+                                  'probe': c.get('probe', arm.get('probe', '')),
                                   'tag': f'seq{k}' if seq else f'run{k}',
-                                  'script': 'gh_exp_seq.sh' if seq else 'gh_exp_run.sh'})
+                                  'script': c.get('script') or (
+                                      'gh_exp_seq.sh' if seq else 'gh_exp_run.sh')})
           print('matrix=' + json.dumps({'include': inc}))
           print('name=' + e['name'])
           print('kit=' + e.get('kit_ref', 'm11'))

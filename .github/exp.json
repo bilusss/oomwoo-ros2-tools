@@ -1,145 +1,44 @@
 {
-  "name": "stop2",
+  "name": "jobs2",
   "kit_ref": "m11",
   "arms": [
     {
-      "inst": "3",
-      "ref": "c1437d93d9242ec48c1beb5e6228f0f0c07a240a",
-      "args": "tactile:=true tactile_disc:=0.0"
+      "inst": "1",
+      "ref": "085026a6039d3a0dcea2deeec64129d78f172c83"
     }
   ],
   "cases": [
     {
-      "label": "a9a72d277_r",
-      "world": "sd:sd_9a72d277",
-      "executor": "reactive",
-      "runs": 2
-    },
-    {
-      "label": "ad41feb2e_r",
-      "world": "sd:sd_d41feb2e",
-      "executor": "reactive",
-      "runs": 2
-    },
-    {
-      "label": "a4622525a_r",
-      "world": "sd:sd_4622525a",
-      "executor": "reactive",
-      "runs": 2
-    },
-    {
-      "label": "a01e6ff14_r",
-      "world": "sd:sd_01e6ff14",
-      "executor": "reactive",
-      "runs": 2
-    },
-    {
-      "label": "ac75a7f14_r",
-      "world": "sd:sd_c75a7f14",
-      "executor": "reactive",
-      "runs": 2
-    },
-    {
-      "label": "a4a785828_r",
-      "world": "sd:sd_4a785828",
-      "executor": "reactive",
-      "runs": 2
-    },
-    {
-      "label": "a9f259b03_r",
-      "world": "sd:sd_9f259b03",
-      "executor": "reactive",
-      "runs": 2
-    },
-    {
-      "label": "a43f2fe58_r",
-      "world": "sd:sd_43f2fe58",
-      "executor": "reactive",
-      "runs": 2
-    },
-    {
-      "label": "aac7ce973_r",
-      "world": "sd:sd_ac7ce973",
-      "executor": "reactive",
-      "runs": 2
-    },
-    {
-      "label": "af9cb46b7_r",
-      "world": "sd:sd_f9cb46b7",
-      "executor": "reactive",
-      "runs": 2
-    },
-    {
-      "label": "a9a72d277_n",
-      "world": "sd:sd_9a72d277",
-      "executor": "nav2",
-      "runs": 1
-    },
-    {
-      "label": "a4622525a_n",
-      "world": "sd:sd_4622525a",
-      "executor": "nav2",
-      "runs": 1
-    },
-    {
-      "label": "ac75a7f14_n",
-      "world": "sd:sd_c75a7f14",
-      "executor": "nav2",
-      "runs": 1
-    },
-    {
-      "label": "a4a785828_n",
-      "world": "sd:sd_4a785828",
-      "executor": "nav2",
-      "runs": 1
-    },
-    {
-      "label": "a43f2fe58_n",
-      "world": "sd:sd_43f2fe58",
-      "executor": "nav2",
-      "runs": 1
-    },
-    {
-      "label": "aac7ce973_n",
-      "world": "sd:sd_ac7ce973",
-      "executor": "nav2",
-      "runs": 1
-    },
-    {
-      "label": "tl_reactive",
-      "world": "test_room_low",
-      "executor": "reactive",
-      "runs": 4
-    },
-    {
-      "label": "tl_nav2",
-      "world": "test_room_low",
-      "executor": "nav2",
-      "runs": 4
-    },
-    {
-      "label": "lr_reactive",
-      "world": "living_room",
-      "executor": "reactive",
-      "runs": 4
-    },
-    {
-      "label": "lr_nav2",
-      "world": "living_room",
-      "executor": "nav2",
-      "runs": 4
-    },
-    {
       "label": "tr_reactive",
       "world": "test_room",
       "executor": "reactive",
-      "runs": 2
+      "runs": 2,
+      "script": "gh_jobs_run.sh",
+      "probe": "full 0.4 full full"
     },
     {
       "label": "tr_nav2",
       "world": "test_room",
       "executor": "nav2",
-      "runs": 2
+      "runs": 2,
+      "script": "gh_jobs_run.sh",
+      "probe": "full 0.4 full full"
+    },
+    {
+      "label": "lr_reactive",
+      "world": "living_room",
+      "executor": "reactive",
+      "runs": 4,
+      "script": "gh_jobs_run.sh",
+      "probe": "full 0.4 full full"
+    },
+    {
+      "label": "lr_nav2",
+      "world": "living_room",
+      "executor": "nav2",
+      "runs": 4,
+      "script": "gh_jobs_run.sh",
+      "probe": "full 0.4 full full"
     }
   ]
 }
