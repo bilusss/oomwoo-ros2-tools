@@ -55,7 +55,7 @@ is now.
   subscribes  dock_search/state  std_msgs/String
   subscribes  kidnap_recovery/recovering           std_msgs/Bool
   subscribes  kidnap_recovery/localization_status  std_msgs/String
-  looks up    TF global_frame -> robot_base_frame
+  looks up    TF global_frame, odom_frame -> robot_base_frame
   srv clnt    coverage_planner/start pause resume cancel  std_srvs/Trigger
   action clnt navigate_to_pose   nav2_msgs/NavigateToPose
 """
@@ -83,6 +83,7 @@ from tf2_ros import Buffer, TransformException, TransformListener
 
 DEFAULTS = {
     'global_frame': 'map',
+    'odom_frame': 'odom',
     'robot_base_frame': 'base_footprint',
     # The dock's MOUTH in the map, yaw pointing INTO the bay: the frame the
     # detector fits. These are for kitchen_dining's vacuum_dock.
@@ -102,7 +103,8 @@ DEFAULTS = {
     'dock_timeout_s': 180.0,
     'locate_timeout_s': 60.0,
     'search_timeout_s': 1800.0,
-    'charge_timeout_s': 5.0,      # from standing in the dock to the first current
+    'charge_timeout_s': 5.0,      # from standing in the dock to the first current, or
+                                  # from standing outside to the last
     'idle_timeout_s': 60.0,       # left on the floor with a low battery: go home
 }
 CHARGING = (BatteryState.POWER_SUPPLY_STATUS_CHARGING,
@@ -139,6 +141,7 @@ class DockCycle(Node):
                      math.radians(self._p('dock_yaw_deg')))
         self.goal = None              # Nav2's handle
         self.goal_due = None          # when to send the next one
+        self.left = None              # where LEAVING began, for the odometry
         self.goal_seq = 0             # answers to older goals are ignored
         self.status = None
         self.tf_buffer = Buffer()
@@ -220,12 +223,11 @@ class DockCycle(Node):
     def _low(self) -> bool:
         return self._level() < self._p('low_battery')
 
-    def _pose(self):
-        """Return the robot's (x, y, yaw) on the map, None without one."""
+    def _pose(self, frame='global_frame'):
+        """Return the robot's (x, y, yaw) in that frame, None if TF has none."""
         try:
             t = self.tf_buffer.lookup_transform(
-                self._p('global_frame'), self._p('robot_base_frame'),
-                rclpy.time.Time()).transform
+                self._p(frame), self._p('robot_base_frame'), rclpy.time.Time()).transform
         except TransformException:
             return None
         return (t.translation.x, t.translation.y,
@@ -273,7 +275,9 @@ class DockCycle(Node):
     def _on_dock(self, _request, response):
         """Go home and stay there. A running job is paused; ~/start goes on with it."""
         self.go_on = False
-        if self.after != 'home' and self.state not in (
+        if self.state == 'ERROR' and self._charging():
+            self._enter('DOCKED')               # it did not get out
+        elif self.after != 'home' and self.state not in (
                 'RETURNING', 'DOCKING', 'DOCKED', 'LOST', 'SEARCHING'):
             self._go_home('DOCK_REQUESTED')
         return self._answer(response, True, 'going to the dock, or there')
@@ -296,7 +300,7 @@ class DockCycle(Node):
     def _enter(self, state, reason='', after=None) -> None:
         if state != self.state:
             self.get_logger().info('%s -> %s %s' % (self.state, state, reason))
-        self.state, self.reason, self.after = state, reason, after
+        self.state, self.reason, self.after, self.left = state, reason, after, None
         self.entered = self.get_clock().now()
 
     def _for(self) -> float:
@@ -456,8 +460,9 @@ class DockCycle(Node):
             self._go_home('LOW_BATTERY')
 
     def _error(self) -> None:
-        if self._charging() or self.job['state'] in ('cleaning', 'recovering'):
-            self._idle()                        # somebody helped
+        helped = self._charging() and self.reason != 'DOCK_EXIT_BLOCKED'
+        if helped or self.job['state'] in ('cleaning', 'recovering'):
+            self._idle()
 
     def _cleaning(self) -> None:
         if self._low():
@@ -525,16 +530,21 @@ class DockCycle(Node):
             self._work()
 
     def _leaving(self) -> None:
-        at = self._at_dock()
-        if at is not None and at[0] <= -self._p('leave_m'):
-            self.cmd_pub.publish(Twist())
+        """Drive straight out; the odometry measures it, as AMCL can be wrong in the bay."""
+        pose, way = self._pose('odom_frame'), 0.0
+        if pose is not None:
+            self.left = self.left or pose
+            way = math.hypot(pose[0] - self.left[0], pose[1] - self.left[1])
+        out, speed = self._p('seat_m') + self._p('leave_m'), self._p('leave_speed')
+        twist = Twist()
+        twist.linear.x = speed if way < out else 0.0
+        if way >= out and not self._charging():
+            self.cmd_pub.publish(twist)
             self._work() if self.after == 'job' else self._return(self.reason)
-        elif self._for() > 10.0 + 2.0 * self._p('leave_m') / self._p('leave_speed'):
-            self.cmd_pub.publish(Twist())
+        elif self._for() > 2.0 * out / speed + self._p('charge_timeout_s'):
+            self.cmd_pub.publish(Twist())       # the wheels don't turn, or they slip
             self._enter('ERROR', 'DOCK_EXIT_BLOCKED')
         else:
-            twist = Twist()
-            twist.linear.x = self._p('leave_speed')
             self.cmd_pub.publish(twist)
 
     def _starting(self) -> None:
