@@ -13,6 +13,7 @@
 # limitations under the License.
 """The way home and back, against stand-ins for everything that drives the robot."""
 
+import gc
 import json
 import math
 import threading
@@ -28,10 +29,10 @@ import pytest
 
 import rclpy
 from rclpy.action import ActionServer, CancelResponse
-from rclpy.callback_groups import ReentrantCallbackGroup
-from rclpy.executors import MultiThreadedExecutor
+from rclpy.executors import SingleThreadedExecutor
 from rclpy.node import Node
 from rclpy.qos import QoSDurabilityPolicy, QoSProfile
+from rclpy.task import Future
 
 from sensor_msgs.msg import BatteryState
 
@@ -49,7 +50,12 @@ FAST = {'dock_x': 0.0, 'dock_y': 0.0, 'dock_yaw_deg': 0.0, 'retry_s': 0.2,
 
 
 class World(Node):
-    """Play the planner, Nav2, dock_drive, the battery and the floor."""
+    """
+    Play the planner, Nav2, dock_drive, the battery and the floor.
+
+    Nothing in here blocks: what takes time is put into `later` and done by the
+    timer, so that one thread is enough for this and the node under test.
+    """
 
     def __init__(self, pose):
         super().__init__('world')
@@ -64,24 +70,25 @@ class World(Node):
         self.nav_runs = self.docking = False
         self.speed = 0.0
         self.clash = []             # more than one of them driving
-        group = ReentrantCallbackGroup()
+        self.later = []             # (when, what)
         self.job_pub = self.create_publisher(String, 'coverage_planner/status', LATCHED)
         for name in ('start', 'pause', 'resume', 'cancel'):
             self.create_service(
                 Trigger, 'coverage_planner/' + name,
-                lambda _request, response, name=name: self._planner(name, response),
-                callback_group=group)
+                lambda _request, response, name=name: self._planner(name, response))
         self.server = ActionServer(
             self, NavigateToPose, 'navigate_to_pose', self._drive,
-            cancel_callback=lambda _goal: CancelResponse.ACCEPT, callback_group=group)
+            cancel_callback=lambda _goal: CancelResponse.ACCEPT)
         self.drive_pub = self.create_publisher(String, 'dock_drive/state', 10)
-        self.create_subscription(
-            Bool, 'dock_drive/enable', self._dock, 10, callback_group=group)
+        self.create_subscription(Bool, 'dock_drive/enable', self._dock, 10)
         self.battery_pub = self.create_publisher(BatteryState, 'battery_state', 10)
         self.create_subscription(Twist, 'cmd_vel', self._on_twist, 10)
         self.tf = TransformBroadcaster(self)
-        self.create_timer(0.02, self._step, callback_group=group)
+        self.create_timer(0.02, self._step)
         self.say()
+
+    def after(self, seconds, what):
+        self.later.append((time.time() + seconds, what))
 
     def say(self, job=None):
         self.job = job or self.job
@@ -97,21 +104,21 @@ class World(Node):
             self.say('cleaning')
         elif response.success:
             self.say('stopping')    # Nav2 takes a moment to let go
-            time.sleep(0.3)
-            self.say('paused' if name == 'pause' else 'cancelled')
+            self.after(0.3, lambda: self.say('paused' if name == 'pause' else 'cancelled'))
         return response
 
-    def _drive(self, handle):
+    async def _drive(self, handle):
         self.goals += 1
         self.nav_runs = True
-        for _ in range(20):
-            time.sleep(0.02)
-            if handle.is_cancel_requested:
-                self.nav_runs = False
-                handle.canceled()
-                return NavigateToPose.Result()
+        end = time.time() + 0.4
+        while time.time() < end and not handle.is_cancel_requested:
+            tick = Future()
+            self.after(0.02, lambda: tick.set_result(None))
+            await tick
         self.nav_runs = False
-        if self.blocked or self.pose[0] > -0.25 and abs(self.pose[1]) < 0.1:
+        if handle.is_cancel_requested:
+            handle.canceled()
+        elif self.blocked or self.pose[0] > -0.25 and abs(self.pose[1]) < 0.1:
             handle.abort()          # nor can it plan from inside the bay
         else:
             at = handle.request.pose.pose
@@ -122,23 +129,28 @@ class World(Node):
 
     def _dock(self, msg):
         self.docking = msg.data
-        if not msg.data:
-            return
-        assert self.pose[0] == pytest.approx(-0.8) and abs(self.pose[1]) < 0.01
-        assert math.cos(self.pose[2]) < -0.99       # the tail points into the bay
-        self.drive_pub.publish(String(data='SEARCH'))
-        time.sleep(0.3)
-        if self.docking and self.visible:
-            self.pose = DOCKED
-            self.drive_pub.publish(String(data='DONE'))
-        elif self.docking:
-            self.drive_pub.publish(String(data='IDLE'))
+        if msg.data:
+            assert self.pose[0] == pytest.approx(-0.8) and abs(self.pose[1]) < 0.01
+            assert math.cos(self.pose[2]) < -0.99   # the tail points into the bay
+            self.drive_pub.publish(String(data='SEARCH'))
+            self.after(0.3, self._dock_end)
+
+    def _dock_end(self):
+        if self.docking:
+            if self.visible:
+                self.pose = DOCKED
+            self.drive_pub.publish(String(data='DONE' if self.visible else 'IDLE'))
         self.docking = False
 
     def _on_twist(self, msg):
         self.speed = msg.linear.x
 
     def _step(self):
+        now = time.time()
+        due = [what for when, what in self.later if when <= now]
+        self.later = [item for item in self.later if item[0] > now]
+        for what in due:
+            what()
         x, y, yaw = self.pose
         if self.speed:
             x += 0.02 * self.speed * math.cos(yaw)
@@ -176,7 +188,7 @@ class Bench:
         self.node.create_subscription(
             String, '/dock_cycle/status',
             lambda m: self.states.append(json.loads(m.data)), LATCHED)
-        self.executor = MultiThreadedExecutor(num_threads=12)
+        self.executor = SingleThreadedExecutor()
         for node in (self.world, self.cycle, self.node):
             self.executor.add_node(node)
         self.thread = threading.Thread(target=self.executor.spin, daemon=True)
@@ -219,8 +231,11 @@ def bench():
         return made[-1]
     yield make
     clash = [b.world.clash for b in made]
-    for b in made:
-        b.close()
+    while made:
+        made.pop().close()
+    # flake8 forks its workers in this process later on. They crash, and the
+    # test hangs, if the rest of these nodes is collected in one of them.
+    gc.collect()
     assert not any(clash), 'two of them drove the robot at once: %s' % clash
 
 
@@ -249,12 +264,18 @@ def test_low_battery_sends_it_home_and_back_to_the_same_job(bench):
 def test_home_by_command_waits_for_start(bench):
     b = bench(FLOOR)
     assert b.call('start') and b.reach('cleaning') and not b.call('start')
-    assert b.call('dock') and not b.call('dock')
-    assert b.reach('docked', '')
+    assert b.call('dock') and b.call('dock')     # the second changes nothing
+    assert b.reach('docked', '') and b.world.goals == 1
     time.sleep(0.5)
     assert b.states[-1]['state'] == 'docked'    # although the battery is full
     assert b.call('start') and b.reach('cleaning')
     assert b.world.calls[-1] == 'resume'
+    b.world.level = 0.15                        # and the same when it goes by itself
+    assert b.reach('docked', 'CHARGING_TO_RESUME') and b.call('dock')
+    b.world.level = 0.9
+    assert b.reach('docked', '')
+    time.sleep(0.5)
+    assert b.states[-1]['state'] == 'docked'
 
 
 def test_it_tries_again_and_says_when_it_gives_up(bench):

@@ -207,12 +207,11 @@ class DockCycle(Node):
         return self._answer(response, True, 'pausing')
 
     def _on_dock(self, _request, response):
-        """Go home now. A running job is paused; ~/start goes on with it."""
-        if self.state in ('RETURNING', 'DOCKING', 'DOCKED') or self.after == 'home':
-            return self._answer(response, False, 'already there or on the way')
+        """Go home and stay there. A running job is paused; ~/start goes on with it."""
         self.go_on = False
-        self._go_home('DOCK_REQUESTED')
-        return self._answer(response, True, 'returning to the dock')
+        if self.state not in ('RETURNING', 'DOCKING', 'DOCKED') and self.after != 'home':
+            self._go_home('DOCK_REQUESTED')
+        return self._answer(response, True, 'going to the dock, or there')
 
     def _on_stop(self, _request, response):
         """End the job and stay here."""
