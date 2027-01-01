@@ -65,6 +65,9 @@ class World(Node):
         self.blocked = False        # Nav2 can't reach the dock
         self.visible = True         # dock_drive finds the dock
         self.hangs = False          # Nav2 never lets go of the planner's goal
+        self.astray = 0.0           # the pose on the map is so far off
+        self.stuck = False          # the wheels turn, and the robot stays in the bay
+        self.turned = 0.0           # by the wheels while it was stuck
         self.job = 'waiting'
         self.calls = []             # at the planner
         self.goals = 0
@@ -154,16 +157,21 @@ class World(Node):
         for what in due:
             what()
         x, y, yaw = self.pose
-        if self.speed:
-            x += 0.02 * self.speed * math.cos(yaw)
+        step = 0.02 * self.speed * math.cos(yaw)
+        if self.stuck:
+            self.turned += step
+        elif self.speed:
+            x += step
             self.pose = (x, y, yaw)
-        t = TransformStamped()
-        t.header.stamp = self.get_clock().now().to_msg()
-        t.header.frame_id, t.child_frame_id = 'map', 'base_footprint'
-        t.transform.translation.x, t.transform.translation.y = x, y
-        t.transform.rotation.z = math.sin(yaw / 2.0)
-        t.transform.rotation.w = math.cos(yaw / 2.0)
-        self.tf.sendTransform(t)
+        for parent, child, pose in (('odom', 'base_footprint', (x + self.turned, y, yaw)),
+                                    ('map', 'odom', (self.astray - self.turned, 0.0, 0.0))):
+            t = TransformStamped()
+            t.header.stamp = self.get_clock().now().to_msg()
+            t.header.frame_id, t.child_frame_id = parent, child
+            t.transform.translation.x, t.transform.translation.y = pose[:2]
+            t.transform.rotation.z = math.sin(pose[2] / 2.0)
+            t.transform.rotation.w = math.cos(pose[2] / 2.0)
+            self.tf.sendTransform(t)
         battery = BatteryState()
         battery.percentage = self.level
         battery.power_supply_status = (
@@ -310,6 +318,25 @@ def test_commands_on_the_way(bench):
     assert b.call('stop') and b.reach('cancelled')
     time.sleep(0.5)
     assert b.states[-1]['state'] == 'cancelled'
+
+
+@pytest.mark.parametrize('astray', [-0.6, 0.3])
+def test_out_of_the_bay_although_the_map_is_wrong(bench, astray):
+    b = bench(DOCKED)
+    b.world.astray = astray
+    assert b.reach('docked') and b.call('start') and b.reach('cleaning')
+    assert -1.3 < b.world.pose[0] < -0.34
+
+
+def test_stuck_in_the_bay_is_an_error(bench):
+    b = bench(DOCKED)
+    b.world.stuck = True
+    assert b.reach('docked') and b.call('start') and b.reach('error', 'DOCK_EXIT_BLOCKED')
+    time.sleep(0.5)
+    assert b.states[-1]['state'] == 'error' and b.world.speed == 0.0
+    assert b.call('dock') and b.reach('docked')     # it still is
+    b.world.stuck = False
+    assert b.call('start') and b.reach('cleaning')
 
 
 def test_planner_started_by_somebody_else_in_the_dock(bench):
