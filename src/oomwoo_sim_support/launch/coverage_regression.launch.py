@@ -78,6 +78,8 @@ def generate_launch_description() -> LaunchDescription:
         # reactive-executor tuning (only used when executor:=reactive)
         DeclareLaunchArgument('v_cruise', default_value='0.35'),
         DeclareLaunchArgument('min_transit_len', default_value='0.7'),
+        # false: the planner waits for ~/start
+        DeclareLaunchArgument('autostart', default_value='true'),
         # absolute path to a sim-only keepout mask YAML (see
         # docs/KEEP_OUT_SIM_OPTIN.md); empty = off. Nav2's costmaps get the
         # KeepoutFilter and the coverage planner gets the same mask, so the
@@ -132,6 +134,8 @@ def generate_launch_description() -> LaunchDescription:
                      'long_axis_sweep': ParameterValue(
                          LaunchConfiguration('long_axis'), value_type=bool),
                      'executor': LaunchConfiguration('executor'),
+                     'autostart': ParameterValue(
+                         LaunchConfiguration('autostart'), value_type=bool),
                      'v_cruise': ParameterValue(
                          LaunchConfiguration('v_cruise'), value_type=float),
                      'min_transit_len': ParameterValue(
