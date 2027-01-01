@@ -28,6 +28,10 @@ map-and-clean live here so they build, test and version together.
 - **`oomwoo_sim_support`** — everything needed to run *and measure* the above headless
   in Gazebo: sim bring-up, a ground-truth pose publisher, the coverage meter, the
   kidnap injector, and the CLI regression runners.
+- **`oomwoo_dock`** — finding the charging dock with the LiDAR, reversing into it
+  (`dock.launch.py`), and the whole cycle around it: out of the dock, clean, home to
+  charge, back to the job (`dock_cycle`); see
+  [Cleaning from the dock](#cleaning-from-the-dock).
 - **`oomwoo_clean`** — cleaning-specific navigation, the home for the
   from-scratch cleaning-with-map rebuild. Ships the drive-to-goal behavior
   (`cleaning.launch.py`) and a nav-with-map launch (`nav.launch.py`); see
@@ -223,6 +227,51 @@ planner ignores it, and the job cleans every row but fills no gaps.
 
 Other programs may rely on these codes: there can be more of them later, but none is
 renamed or gets another meaning.
+
+### Cleaning from the dock
+
+```bash
+ros2 launch oomwoo_sim_support dock_cycle.launch.py        # the robot wakes up in its dock
+
+ros2 service call /dock_cycle/start std_srvs/srv/Trigger   # clean, or go on with a paused job
+ros2 service call /dock_cycle/pause std_srvs/srv/Trigger   # stop right here, keep the job
+ros2 service call /dock_cycle/dock  std_srvs/srv/Trigger   # go home and stay there, keep the job
+ros2 service call /dock_cycle/stop  std_srvs/srv/Trigger   # end the job, stay here
+ros2 topic echo /dock_cycle/status                         # JSON, latched
+```
+
+`dock_cycle` hands the robot from the coverage planner to Nav2, from Nav2 to
+`dock_drive`, and back, so that only one of them drives at a time. The robot goes home
+when the job is done and when the battery is below 20 %. Once it has charged to 80 % it
+goes back to a job that a low battery interrupted. A docking counts only when
+`/battery_state` says that the battery is charging. After a docking that failed, it
+drives out and tries again, three times in all.
+
+`/dock_cycle/status` is the state of the whole robot, in the format of
+`/coverage_planner/status`. While the planner has the robot, or the robot stands on the
+floor, it repeats the planner's status (see the table above). It adds:
+
+| `state` | `reason_code` | |
+|---|---|---|
+| `returning`, `docking` | `LOW_BATTERY`, `JOB_DONE`, `DOCK_REQUESTED` | why it goes home |
+| `returning`, `docking` | `DOCK_UNREACHABLE`, `DOCK_NOT_FOUND`, `NO_CHARGE` | the last try failed like this, the next one is running |
+| `docked` | `CHARGING_TO_RESUME` | goes on by itself when there is enough in the battery |
+| `docked` | empty | stays there |
+| `undocking` | empty, or one of the codes above | drives straight out of the bay |
+| `error` | the code of the last try, `DOCK_EXIT_BLOCKED` or `PLANNER_NOT_ANSWERING` | gave up; `start`, `dock` and `stop` still work |
+
+In the simulation `battery_sim` publishes `/battery_state`. It charges only while the
+robot really touches the contacts, and it runs 20 times as fast as a real battery
+(`battery_speedup`), so the job needs a charge on the way. For another world give
+`world`, `map`, the mouth of the dock in the map (`dock_x`, `dock_y`, `dock_yaw_deg`,
+pointing into the bay) and the robot's pose in the dock (`x_pose`, `y_pose`, `yaw`).
+
+The regression runs one whole cycle (~15 min). It passes if the robot charged on the way,
+cleaned 90 % of the floor and ended in its dock:
+
+```bash
+bash /ros_ws/src/oomwoo-ros2-tools/deploy/run_dock_regression.sh
+```
 
 ### Other vacuum models
 
