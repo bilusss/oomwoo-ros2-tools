@@ -26,21 +26,35 @@ the robot from one to the next, so that only one of them drives at a time:
   DOCKED     charge, and go back to an interrupted job when there is enough
   LEAVING    drive straight out of the bay, where Nav2 can't plan
   STARTING   resume the job, or start a new one
+  LOST       kidnap_recovery has the robot and finds out where it is
+  SEARCHING  it did not: dock_search drives around until it sees the dock's beacon
   IDLE       on the floor with nothing to do
   ERROR      gave up; ~/start, ~/dock and ~/stop still work
 
 It goes home when the job is done, when the battery is low, and on ~/dock. Only
-a job that a low battery interrupted goes on by itself.
+a job that a low battery or a lost pose interrupted goes on by itself.
+
+After a first try to get home that failed it has itself localized anew, and after
+the last one it looks for the dock, which somebody may have moved. In the dock a
+robot that was lost knows where it is, and one that was not knows where the dock
+is now.
 
   services    ~/start ~/pause ~/dock ~/stop      std_srvs/Trigger
   publishes   ~/status           std_msgs/String  (latched JSON with the fields of
                                                    SOFTWARE_INTERFACES.md, for the
                                                    whole robot: see cycle_status)
   publishes   dock_drive/enable  std_msgs/Bool
+  publishes   dock_search/enable std_msgs/Bool
   publishes   cmd_vel            geometry_msgs/Twist  (only while LEAVING)
+  publishes   kidnap_trigger     std_msgs/Empty       (localize anew, please)
+  publishes   initialpose        geometry_msgs/PoseWithCovarianceStamped
+                                                  (in the dock, if it was lost)
   subscribes  coverage_planner/status  std_msgs/String
   subscribes  battery_state      sensor_msgs/BatteryState
   subscribes  dock_drive/state   std_msgs/String
+  subscribes  dock_search/state  std_msgs/String
+  subscribes  kidnap_recovery/recovering           std_msgs/Bool
+  subscribes  kidnap_recovery/localization_status  std_msgs/String
   looks up    TF global_frame -> robot_base_frame
   srv clnt    coverage_planner/start pause resume cancel  std_srvs/Trigger
   action clnt navigate_to_pose   nav2_msgs/NavigateToPose
@@ -49,7 +63,7 @@ a job that a low battery interrupted goes on by itself.
 import json
 import math
 
-from geometry_msgs.msg import Twist
+from geometry_msgs.msg import PoseWithCovarianceStamped, Twist
 
 from nav2_msgs.action import NavigateToPose
 
@@ -61,7 +75,7 @@ from rclpy.qos import QoSDurabilityPolicy, QoSProfile
 
 from sensor_msgs.msg import BatteryState
 
-from std_msgs.msg import Bool, String
+from std_msgs.msg import Bool, Empty, String
 
 from std_srvs.srv import Trigger
 
@@ -76,6 +90,7 @@ DEFAULTS = {
     'dock_y': -0.5,
     'dock_yaw_deg': 180.0,
     'approach_m': 0.80,           # Nav2 stops with the robot this far from the mouth
+    'seat_m': 0.05,               # the robot in the dock: this far into the bay
     'leave_m': 0.35,              # out of the bay: this far from the mouth
     'leave_speed': 0.10,
     'low_battery': 0.20,          # go home below this
@@ -85,6 +100,8 @@ DEFAULTS = {
     'planner_timeout_s': 15.0,
     'return_timeout_s': 300.0,
     'dock_timeout_s': 180.0,
+    'locate_timeout_s': 60.0,
+    'search_timeout_s': 1800.0,
     'charge_timeout_s': 5.0,      # from standing in the dock to the first current
     'idle_timeout_s': 60.0,       # left on the floor with a low battery: go home
 }
@@ -114,6 +131,12 @@ class DockCycle(Node):
         self.drive_state = None       # dock_drive's last word in this attempt
         self.done_t = None            # when it said that the robot is in
         self.charged_t = None         # when it was last seen charging
+        self.search_state = None      # dock_search's
+        self.relocating = False       # kidnap_recovery drives
+        self.lost = False             # the pose on the map is wrong
+        self.seek = False             # Nav2 did not get it to the dock: look for it
+        self.dock = (self._p('dock_x'), self._p('dock_y'),
+                     math.radians(self._p('dock_yaw_deg')))
         self.goal = None              # Nav2's handle
         self.goal_due = None          # when to send the next one
         self.goal_seq = 0             # answers to older goals are ignored
@@ -124,11 +147,20 @@ class DockCycle(Node):
             depth=1, durability=QoSDurabilityPolicy.TRANSIENT_LOCAL)
         self.status_pub = self.create_publisher(String, '~/status', latched)
         self.enable_pub = self.create_publisher(Bool, 'dock_drive/enable', 10)
+        self.search_pub = self.create_publisher(Bool, 'dock_search/enable', 10)
         self.cmd_pub = self.create_publisher(Twist, 'cmd_vel', 10)
+        self.locate_pub = self.create_publisher(Empty, 'kidnap_trigger', 10)
+        self.pose_pub = self.create_publisher(
+            PoseWithCovarianceStamped, 'initialpose', 10)
         self.create_subscription(
             String, 'coverage_planner/status', self._on_job, latched)
         self.create_subscription(BatteryState, 'battery_state', self._on_battery, 10)
         self.create_subscription(String, 'dock_drive/state', self._on_drive, 10)
+        self.create_subscription(String, 'dock_search/state', self._on_search, 10)
+        self.create_subscription(
+            Bool, 'kidnap_recovery/recovering', self._on_recovering, 10)
+        self.create_subscription(
+            String, 'kidnap_recovery/localization_status', self._on_localization, 10)
         self.planner = {
             name: self.create_client(Trigger, 'coverage_planner/' + name)
             for name in ('start', 'pause', 'resume', 'cancel')}
@@ -154,6 +186,28 @@ class DockCycle(Node):
     def _on_drive(self, msg: String) -> None:
         self.drive_state, self.done_t = msg.data, self.get_clock().now()
 
+    def _on_search(self, msg: String) -> None:
+        self.search_state = msg.data
+
+    def _on_recovering(self, msg: Bool) -> None:
+        """Let go of the robot: kidnap_recovery drives as long as this is True."""
+        self.relocating = msg.data
+        if not msg.data or self.state in ('IDLE', 'DOCKED', 'ERROR', 'PAUSING', 'LOST'):
+            return
+        if self.state in ('CLEANING', 'STARTING'):
+            self.go_on = True
+            self._halt('pause', 'job', 'LOCALIZATION_LOST')
+        else:
+            self.go_on |= self.after == 'job'
+            self._let_go()
+            self._enter('LOST', self.reason)
+
+    def _on_localization(self, msg: String) -> None:
+        if 'LOCALIZATION_LOST' in msg.data:         # it gave up
+            self.lost = True
+        elif 'RELOCALIZED' in msg.data:
+            self.lost = False
+
     def _charging(self) -> bool:
         return self.battery is not None and self.battery.power_supply_status in CHARGING
 
@@ -166,20 +220,27 @@ class DockCycle(Node):
     def _low(self) -> bool:
         return self._level() < self._p('low_battery')
 
-    def _at_dock(self):
-        """Return (depth, lateral, heading) in the dock's frame, None without a pose."""
+    def _pose(self):
+        """Return the robot's (x, y, yaw) on the map, None without one."""
         try:
             t = self.tf_buffer.lookup_transform(
                 self._p('global_frame'), self._p('robot_base_frame'),
                 rclpy.time.Time()).transform
         except TransformException:
             return None
-        yaw = math.radians(self._p('dock_yaw_deg'))
-        dx, dy = t.translation.x - self._p('dock_x'), t.translation.y - self._p('dock_y')
-        heading = 2.0 * math.atan2(t.rotation.z, t.rotation.w) - yaw
+        return (t.translation.x, t.translation.y,
+                2.0 * math.atan2(t.rotation.z, t.rotation.w))
+
+    def _at_dock(self):
+        """Return (depth, lateral, heading) in the dock's frame, None without a pose."""
+        pose = self._pose()
+        if pose is None or self.lost:
+            return None
+        x, y, yaw = self.dock
+        dx, dy = pose[0] - x, pose[1] - y
         return (math.cos(yaw) * dx + math.sin(yaw) * dy,
                 math.cos(yaw) * dy - math.sin(yaw) * dx,
-                math.remainder(heading, 2.0 * math.pi))
+                math.remainder(pose[2] - yaw, 2.0 * math.pi))
 
     def _in_bay(self) -> bool:
         """Return True if it has to drive straight out before Nav2 can plan."""
@@ -195,6 +256,9 @@ class DockCycle(Node):
             return self._answer(response, False, 'already cleaning')
         if self._low():
             return self._answer(response, False, 'the battery is low')
+        if self.state in ('LOST', 'SEARCHING'):
+            self.go_on = True
+            return self._answer(response, True, 'starting when it knows where it is')
         self._let_go()
         self._work()
         return self._answer(response, True, 'starting')
@@ -209,7 +273,8 @@ class DockCycle(Node):
     def _on_dock(self, _request, response):
         """Go home and stay there. A running job is paused; ~/start goes on with it."""
         self.go_on = False
-        if self.state not in ('RETURNING', 'DOCKING', 'DOCKED') and self.after != 'home':
+        if self.after != 'home' and self.state not in (
+                'RETURNING', 'DOCKING', 'DOCKED', 'LOST', 'SEARCHING'):
             self._go_home('DOCK_REQUESTED')
         return self._answer(response, True, 'going to the dock, or there')
 
@@ -252,6 +317,8 @@ class DockCycle(Node):
             self.goal = None
         if self.state == 'DOCKING':
             self.enable_pub.publish(Bool(data=False))
+        if self.state == 'SEARCHING':
+            self.search_pub.publish(Bool(data=False))
         if self.state == 'LEAVING':
             self.cmd_pub.publish(Twist())
 
@@ -262,44 +329,79 @@ class DockCycle(Node):
         self._enter('PAUSING', reason, after)
 
     def _go_home(self, reason) -> None:
-        self.tries = 0
+        self.tries, self.seek = 0, False
         self._halt('pause', 'home', reason)
 
     def _return(self, reason, wait=0.0) -> None:
-        """Have Nav2 drive to the point in front of the dock."""
+        """Have Nav2 drive to the point in front of the dock, or dock_search find it."""
         if self._in_bay():
             self._enter('LEAVING', reason, 'home')
-            return
-        self._enter('RETURNING', reason)
-        self.goal_due = self.get_clock().now() + rclpy.duration.Duration(seconds=wait)
+        elif self.lost or self.seek:
+            self.search_state = None
+            self.search_pub.publish(Bool(data=True))
+            self._enter('SEARCHING', reason)
+        else:
+            self._enter('RETURNING', reason)
+            self.goal_due = self.get_clock().now() + rclpy.duration.Duration(seconds=wait)
 
     def _try_again(self, problem) -> None:
         self._let_go()
         self.tries += 1
-        self.get_logger().warn(
-            '%s, try %d of %d' % (problem, self.tries, self._p('max_tries')))
-        if self.tries < self._p('max_tries'):
+        left = self._p('max_tries') - self.tries
+        self.get_logger().warn('%s, %d tries left' % (problem, left))
+        if self.tries == 1 and not self.seek and problem != 'NO_CHARGE':
+            self.locate_pub.publish(Empty())    # it may not be where it thinks it is
+            self._enter('LOST', problem)
+        elif left > 0:
             self._return(problem, self._p('retry_s'))
-        else:
+        elif self.seek or problem == 'NO_CHARGE':
             self._enter('ERROR', problem)
+        else:
+            self.tries, self.seek = 0, True     # the dock may not be where it was
+            self._return(problem)
+
+    def _locate(self) -> None:
+        """In the bay: now it knows where it is, or where the dock is."""
+        seat, (x, y, yaw) = self._p('seat_m'), self.dock
+        if self.lost:
+            msg = PoseWithCovarianceStamped()
+            msg.header.frame_id = self._p('global_frame')
+            msg.header.stamp = self.get_clock().now().to_msg()
+            msg.pose.pose.position.x = x + seat * math.cos(yaw)
+            msg.pose.pose.position.y = y + seat * math.sin(yaw)
+            msg.pose.pose.orientation.z = math.sin((yaw + math.pi) / 2.0)
+            msg.pose.pose.orientation.w = math.cos((yaw + math.pi) / 2.0)
+            msg.pose.covariance[0] = msg.pose.covariance[7] = 0.02 ** 2
+            msg.pose.covariance[35] = 0.03 ** 2
+            self.pose_pub.publish(msg)
+        elif self.seek and self._pose() is not None:
+            x, y, yaw = self._pose()            # tail first: the bay runs backwards
+            self.dock = (x + seat * math.cos(yaw), y + seat * math.sin(yaw), yaw + math.pi)
+            self.get_logger().warn(
+                'the dock has moved: its mouth is at (%.2f, %.2f), %.0f deg'
+                % (*self.dock[:2], math.degrees(math.remainder(self.dock[2], 2 * math.pi))))
+        self.lost = self.seek = False
 
     def _work(self) -> None:
         """Give the robot to the planner."""
         if self._in_bay():
             self._enter('LEAVING', '', 'job')
-            return
-        self._call('resume' if self.job['state'] == 'paused' else 'start')
-        self._enter('STARTING')
+        elif self.lost:                         # first find out where it is
+            self.go_on = True
+            self._return('LOCALIZATION_LOST')
+        else:
+            self._call('resume' if self.job['state'] == 'paused' else 'start')
+            self._enter('STARTING')
 
     # --------------------------------------------------------------------- Nav2
     def _send_goal(self) -> None:
-        yaw = math.radians(self._p('dock_yaw_deg'))
+        x, y, yaw = self.dock
         out = self._p('approach_m')
         goal = NavigateToPose.Goal()
         goal.pose.header.frame_id = self._p('global_frame')
         goal.pose.header.stamp = self.get_clock().now().to_msg()
-        goal.pose.pose.position.x = self._p('dock_x') - out * math.cos(yaw)
-        goal.pose.pose.position.y = self._p('dock_y') - out * math.sin(yaw)
+        goal.pose.pose.position.x = x - out * math.cos(yaw)
+        goal.pose.pose.position.y = y - out * math.sin(yaw)
         # tail to the dock: that is where the receivers for its beacon are
         goal.pose.pose.orientation.z = math.sin((yaw + math.pi) / 2.0)
         goal.pose.pose.orientation.w = math.cos((yaw + math.pi) / 2.0)
@@ -326,6 +428,9 @@ class DockCycle(Node):
         if status != SUCCEEDED:
             self._try_again('DOCK_UNREACHABLE')
             return
+        self._dock()
+
+    def _dock(self) -> None:
         self.drive_state = None
         self.enable_pub.publish(Bool(data=True))
         self._enter('DOCKING', self.reason)
@@ -342,6 +447,8 @@ class DockCycle(Node):
 
     def _idle(self) -> None:
         if self._charging():                    # it woke up there, or was put there
+            if self.lost:
+                self._locate()
             self._enter('DOCKED')
         elif self.job['state'] in BUSY:         # started at the planner itself
             self._enter('CLEANING')
@@ -363,7 +470,9 @@ class DockCycle(Node):
 
     def _pausing(self) -> None:
         if self.job['state'] not in BUSY:
-            if self.after == 'home':
+            if self.relocating and self.after != 'idle':
+                self._enter('LOST', self.reason)
+            elif self.after == 'home':
                 self._return(self.reason)
             elif self.after == 'job':
                 self._work()
@@ -380,8 +489,25 @@ class DockCycle(Node):
         if self._for() > self._p('return_timeout_s'):
             self._try_again('DOCK_UNREACHABLE')
 
+    def _lost(self) -> None:
+        if self._for() < 1.0 or self.relocating and self._for() < self._p('locate_timeout_s'):
+            return
+        if self.go_on and not self._low():
+            self._work()
+        else:
+            self._return(self.reason)
+
+    def _searching(self) -> None:
+        if self.search_state == 'FOUND':
+            self._dock()
+        elif self.search_state == 'NOTHING' or self._for() > self._p('search_timeout_s'):
+            self._let_go()
+            self._enter('ERROR', 'DOCK_NOT_FOUND')
+
     def _docking(self) -> None:
         if self.drive_state == 'DONE':
+            if self.lost or self.seek:
+                self._locate()
             if self._charging():
                 self._enter('DOCKED')
             elif self._since(self.done_t) > self._p('charge_timeout_s'):
@@ -424,15 +550,18 @@ def cycle_status(cycle) -> dict:
     Return the state of the whole robot, in the format of coverage_planner/status.
 
     As long as this node has nothing to do with it, the planner's status is the
-    robot's. returning, docking, docked, undocking and error come from here.
+    robot's. The other states come from here.
     """
     state = {'RETURNING': 'returning', 'DOCKING': 'docking', 'DOCKED': 'docked',
-             'LEAVING': 'undocking', 'ERROR': 'error'}.get(cycle.state)
+             'LEAVING': 'undocking', 'LOST': 'recovering', 'SEARCHING': 'searching',
+             'ERROR': 'error'}.get(cycle.state)
     if state is None or cycle.job['state'] in BUSY:
         return cycle.job
     reason = cycle.reason
     if state == 'docked' and cycle.go_on:
         reason = 'CHARGING_TO_RESUME'
+    elif state == 'recovering' or state == 'searching' and cycle.lost:
+        reason = 'LOCALIZATION_LOST'
     return {'state': state, 'reason_code': reason,
             'message': '%s, battery at %.0f %%' % (state, 100.0 * cycle._level()),
             'recoverable': True, 'source': 'dock_cycle'}

@@ -27,6 +27,13 @@ of cleaning.
 
 For another world give world, map and the pose of the dock's mouth in the map,
 with yaw pointing into the bay, and the robot's pose in the dock.
+
+To carry the robot off while it works, somewhere at random:
+
+  ros2 service call /kidnap_injector/kidnap std_srvs/srv/Trigger
+
+It localizes itself and goes on. With match_score_ok:=2.0 it can't, and has to
+find the dock by its beacon.
 """
 
 import os
@@ -62,6 +69,7 @@ def generate_launch_description() -> LaunchDescription:
         DeclareLaunchArgument('battery_start', default_value='1.0'),
         DeclareLaunchArgument('battery_speedup', default_value='20.0'),
         DeclareLaunchArgument('battery_charge_w', default_value='40.0'),
+        DeclareLaunchArgument('match_score_ok', default_value='0.75'),
         DeclareLaunchArgument('gui', default_value='false'),
     ]
     dock = {name: ParameterValue(LaunchConfiguration(name), value_type=float)
@@ -92,4 +100,13 @@ def generate_launch_description() -> LaunchDescription:
              remappings=[('cleaning_active', '/coverage_planner/cleaning_active')]),
         Node(package='oomwoo_dock', executable='dock_cycle', output='screen',
              parameters=[sim_time, dock]),
+        Node(package='oomwoo_dock', executable='dock_search', output='screen',
+             parameters=[sim_time],
+             remappings=[('~/beacon_bearing', '/dock_detector/beacon_bearing')]),
+        Node(package='oomwoo_nav_localize', executable='kidnap_recovery', output='screen',
+             parameters=[sim_time, {
+                 'spin_speed': 1.2, 'drive_speed': 0.20, 'match_score_ok': ParameterValue(
+                     LaunchConfiguration('match_score_ok'), value_type=float)}]),
+        Node(package='oomwoo_sim_support', executable='kidnap_injector', output='screen',
+             parameters=[sim_time]),
     ])

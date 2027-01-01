@@ -19,7 +19,7 @@ import math
 import threading
 import time
 
-from geometry_msgs.msg import TransformStamped, Twist
+from geometry_msgs.msg import PoseWithCovarianceStamped, TransformStamped, Twist
 
 from nav2_msgs.action import NavigateToPose
 
@@ -36,7 +36,7 @@ from rclpy.task import Future
 
 from sensor_msgs.msg import BatteryState
 
-from std_msgs.msg import Bool, String
+from std_msgs.msg import Bool, Empty, String
 
 from std_srvs.srv import Trigger
 
@@ -51,7 +51,7 @@ FAST = {'dock_x': 0.0, 'dock_y': 0.0, 'dock_yaw_deg': 0.0, 'retry_s': 0.2,
 
 class World(Node):
     """
-    Play the planner, Nav2, dock_drive, the battery and the floor.
+    Play everybody the robot is handed to, the battery and the floor.
 
     Nothing in here blocks: what takes time is put into `later` and done by the
     timer, so that one thread is enough for this and the node under test.
@@ -64,6 +64,12 @@ class World(Node):
         self.contact = True         # the dock has power
         self.blocked = False        # Nav2 can't reach the dock
         self.visible = True         # dock_drive finds the dock
+        self.dock = DOCKED          # the robot's pose in it
+        self.astray = 0.0           # the pose on the map is so far off
+        self.knows = True           # kidnap_recovery finds out where the robot is
+        self.findable = True        # dock_search finds the dock
+        self.relocating = self.searching = False
+        self.relocations = self.searches = 0
         self.job = 'waiting'
         self.calls = []             # at the planner
         self.goals = 0
@@ -81,6 +87,15 @@ class World(Node):
             cancel_callback=lambda _goal: CancelResponse.ACCEPT)
         self.drive_pub = self.create_publisher(String, 'dock_drive/state', 10)
         self.create_subscription(Bool, 'dock_drive/enable', self._dock, 10)
+        self.recovering_pub = self.create_publisher(
+            Bool, 'kidnap_recovery/recovering', 10)
+        self.localization_pub = self.create_publisher(
+            String, 'kidnap_recovery/localization_status', 10)
+        self.create_subscription(Empty, 'kidnap_trigger', self.kidnapped, 10)
+        self.create_subscription(
+            PoseWithCovarianceStamped, 'initialpose', self._on_initialpose, 10)
+        self.search_pub = self.create_publisher(String, 'dock_search/state', 10)
+        self.create_subscription(Bool, 'dock_search/enable', self._search, 10)
         self.battery_pub = self.create_publisher(BatteryState, 'battery_state', 10)
         self.create_subscription(Twist, 'cmd_vel', self._on_twist, 10)
         self.tf = TransformBroadcaster(self)
@@ -118,29 +133,68 @@ class World(Node):
         self.nav_runs = False
         if handle.is_cancel_requested:
             handle.canceled()
-        elif self.blocked or self.pose[0] > -0.25 and abs(self.pose[1]) < 0.1:
+        elif self.blocked or math.dist(self.pose[:2], self.dock[:2]) < 0.3:
             handle.abort()          # nor can it plan from inside the bay
         else:
             at = handle.request.pose.pose
-            self.pose = (at.position.x, at.position.y,
+            self.pose = (at.position.x - self.astray, at.position.y,
                          2.0 * math.atan2(at.orientation.z, at.orientation.w))
             handle.succeed()
         return NavigateToPose.Result()
 
+    def in_front(self):
+        """Return True with the tail to the dock, 0.8 m from its mouth."""
+        x, y, yaw = self.dock
+        return (math.dist(self.pose[:2], (x + 0.85 * math.cos(yaw), y + 0.85 * math.sin(yaw)))
+                < 0.01 and math.cos(self.pose[2] - yaw) > 0.99)
+
     def _dock(self, msg):
         self.docking = msg.data
         if msg.data:
-            assert self.pose[0] == pytest.approx(-0.8) and abs(self.pose[1]) < 0.01
-            assert math.cos(self.pose[2]) < -0.99   # the tail points into the bay
             self.drive_pub.publish(String(data='SEARCH'))
             self.after(0.3, self._dock_end)
 
     def _dock_end(self):
         if self.docking:
-            if self.visible:
-                self.pose = DOCKED
-            self.drive_pub.publish(String(data='DONE' if self.visible else 'IDLE'))
+            found = self.visible and self.in_front()
+            if found:
+                self.pose = self.dock
+            self.drive_pub.publish(String(data='DONE' if found else 'IDLE'))
         self.docking = False
+
+    def kidnapped(self, _msg=None):
+        self.relocations += 1
+        self.recovering_pub.publish(Bool(data=True))
+        # it takes a scan before it drives: that is when the others have to let go
+        self.after(0.6, lambda: setattr(self, 'relocating', True))
+        self.after(0.9, self._relocated)
+
+    def _relocated(self):
+        self.relocating = False
+        self.astray *= not self.knows
+        self.localization_pub.publish(String(
+            data='reason_code=' + ('RELOCALIZED' if self.knows else 'LOCALIZATION_LOST')))
+        self.recovering_pub.publish(Bool(data=False))
+
+    def _on_initialpose(self, msg):
+        at = msg.pose.pose
+        pose = (at.position.x, at.position.y, 2.0 * math.atan2(at.orientation.z, at.orientation.w))
+        assert pose == pytest.approx(self.pose)
+        self.astray = 0.0
+
+    def _search(self, msg):
+        self.searching = msg.data
+        if msg.data:
+            self.searches += 1
+            self.after(0.4, self._search_end)
+
+    def _search_end(self):
+        if self.searching:
+            if self.findable:
+                x, y, yaw = self.dock
+                self.pose = (x + 0.85 * math.cos(yaw), y + 0.85 * math.sin(yaw), yaw)
+            self.search_pub.publish(String(data='FOUND' if self.findable else 'NOTHING'))
+        self.searching = False
 
     def _on_twist(self, msg):
         self.speed = msg.linear.x
@@ -154,23 +208,26 @@ class World(Node):
         x, y, yaw = self.pose
         if self.speed:
             x += 0.02 * self.speed * math.cos(yaw)
+            y += 0.02 * self.speed * math.sin(yaw)
             self.pose = (x, y, yaw)
         t = TransformStamped()
         t.header.stamp = self.get_clock().now().to_msg()
         t.header.frame_id, t.child_frame_id = 'map', 'base_footprint'
-        t.transform.translation.x, t.transform.translation.y = x, y
+        t.transform.translation.x, t.transform.translation.y = x + self.astray, y
         t.transform.rotation.z = math.sin(yaw / 2.0)
         t.transform.rotation.w = math.cos(yaw / 2.0)
         self.tf.sendTransform(t)
         battery = BatteryState()
         battery.percentage = self.level
         battery.power_supply_status = (
-            BatteryState.POWER_SUPPLY_STATUS_CHARGING if self.contact and x > 0.03
+            BatteryState.POWER_SUPPLY_STATUS_CHARGING
+            if self.contact and math.dist((x, y), self.dock[:2]) < 0.02
             else BatteryState.POWER_SUPPLY_STATUS_DISCHARGING)
         self.battery_pub.publish(battery)
         drivers = [n for n, on in (
             ('planner', self.job in ('cleaning', 'stopping')), ('nav2', self.nav_runs),
-            ('dock_drive', self.docking), ('dock_cycle', self.speed != 0.0)) if on]
+            ('dock_drive', self.docking), ('dock_cycle', self.speed != 0.0),
+            ('kidnap_recovery', self.relocating), ('dock_search', self.searching)) if on]
         if len(drivers) > 1:
             self.clash.append(drivers)
 
@@ -280,19 +337,64 @@ def test_home_by_command_waits_for_start(bench):
 
 def test_it_tries_again_and_says_when_it_gives_up(bench):
     b = bench(FLOOR)
-    b.world.blocked = True
-    assert b.call('dock') and b.reach('error', 'DOCK_UNREACHABLE')
-    assert b.world.goals == 3
+    b.world.blocked, b.world.findable = True, False
+    assert b.call('dock') and b.reach('searching', 'DOCK_UNREACHABLE')
+    assert b.world.goals == 3 and b.world.relocations == 1      # after the first
+    assert b.reach('error', 'DOCK_NOT_FOUND') and b.world.searches == 1
     b.world.blocked, b.world.visible = False, False
     assert b.call('dock') and b.reach('returning', 'DOCK_NOT_FOUND')
     b.world.visible = True                      # seen at the second attempt
-    assert b.reach('docked') and b.world.goals == 5
+    assert b.reach('docked') and b.world.goals == 5 and b.world.searches == 1
     # in the bay, but without current: out and in again
     b.world.contact = False
     assert b.reach('docked') and b.call('start') and b.reach('cleaning')
     assert b.call('dock') and b.reach('undocking', 'NO_CHARGE')
     b.world.contact = True
     assert b.reach('docked')
+
+
+def test_a_kidnapped_robot_finds_out_where_it_is_and_goes_on(bench):
+    b = bench(FLOOR)
+    assert b.call('start') and b.reach('cleaning')
+    b.world.astray = 2.0
+    b.world.kidnapped()
+    assert b.reach('recovering', 'LOCALIZATION_LOST') and b.reach('cleaning')
+    assert b.world.calls == ['start', 'pause', 'resume'] and b.world.searches == 0
+    assert b.call('dock') and b.reach('returning')
+    b.world.kidnapped()                         # and the same on the way home
+    assert b.reach('recovering') and b.reach('returning') and b.reach('docked', '')
+
+
+def test_a_robot_that_stays_lost_looks_for_the_dock_and_then_knows(bench):
+    b = bench(FLOOR)
+    assert b.call('start') and b.reach('cleaning')
+    b.world.astray, b.world.knows = 2.0, False
+    b.world.level = 0.5
+    b.world.kidnapped()
+    assert b.reach('searching', 'LOCALIZATION_LOST') and b.reach('docked', 'CHARGING_TO_RESUME')
+    assert b.world.astray == 0.0 and b.world.goals == 0 and b.world.searches == 1
+    b.world.level = 0.9
+    assert b.reach('cleaning') and b.world.calls == ['start', 'pause', 'resume']
+    # lost while it waits on the floor: nothing happens before the next command
+    assert b.call('pause') and b.reach('paused')
+    b.world.astray = -1.0
+    b.world.kidnapped()
+    time.sleep(1.0)
+    assert b.states[-1]['state'] == 'paused' and b.world.searches == 1
+    assert b.call('start') and b.reach('searching') and b.reach('cleaning')
+    assert b.world.astray == 0.0
+
+
+def test_a_dock_that_was_moved_is_found_and_remembered(bench):
+    b = bench(FLOOR)
+    b.world.dock = (-4.0, 1.95, -math.pi / 2)   # its bay opens towards -y now
+    assert b.call('dock') and b.reach('searching', 'DOCK_NOT_FOUND')
+    assert b.world.relocations == 1
+    assert b.reach('docked', '') and b.world.pose == b.world.dock and b.world.goals == 3
+    assert b.call('start') and b.reach('cleaning')
+    b.world.pose = FLOOR
+    assert b.call('dock') and b.reach('docked', '')
+    assert b.world.goals == 4 and b.world.searches == 1
 
 
 def test_commands_on_the_way(bench):

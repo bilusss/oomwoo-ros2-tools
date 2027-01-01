@@ -244,8 +244,22 @@ ros2 topic echo /dock_cycle/status                         # JSON, latched
 `dock_drive`, and back, so that only one of them drives at a time. The robot goes home
 when the job is done and when the battery is below 20 %. Once it has charged to 80 % it
 goes back to a job that a low battery interrupted. A docking counts only when
-`/battery_state` says that the battery is charging. After a docking that failed, it
-drives out and tries again, three times in all.
+`/battery_state` says that the battery is charging.
+
+If it does not get home, it localizes itself anew and tries twice more. After that it no
+longer trusts the map and looks for the dock: `dock_search` drives around with nothing
+but the LiDAR, the odometry and the bumpers, and turns the robot's tail to one wall
+after the other, until the receivers see the dock's beacon. That also finds a dock that
+somebody has moved.
+
+A robot that is carried off in the middle of its work localizes itself
+(`oomwoo_nav_localize`) and goes on. If it can't, it looks for the dock in the same way.
+In the dock it knows again where it is, charges, and goes back to the job. To try that:
+
+```bash
+ros2 service call /kidnap_injector/kidnap std_srvs/srv/Trigger              # carry it off
+ros2 launch oomwoo_sim_support dock_cycle.launch.py match_score_ok:=2.0     # it can't localize itself
+```
 
 `/dock_cycle/status` is the state of the whole robot, in the format of
 `/coverage_planner/status`. While the planner has the robot, or the robot stands on the
@@ -258,7 +272,9 @@ floor, it repeats the planner's status (see the table above). It adds:
 | `docked` | `CHARGING_TO_RESUME` | goes on by itself when there is enough in the battery |
 | `docked` | empty | stays there |
 | `undocking` | empty, or one of the codes above | drives straight out of the bay |
-| `error` | the code of the last try, `DOCK_EXIT_BLOCKED` or `PLANNER_NOT_ANSWERING` | gave up; `start`, `dock` and `stop` still work |
+| `recovering` | `LOCALIZATION_LOST` | finds out where it is |
+| `searching` | `LOCALIZATION_LOST`, `DOCK_UNREACHABLE`, `DOCK_NOT_FOUND` | looks for the dock without the map |
+| `error` | `DOCK_NOT_FOUND`, `NO_CHARGE`, `DOCK_EXIT_BLOCKED` or `PLANNER_NOT_ANSWERING` | gave up; `start`, `dock` and `stop` still work |
 
 In the simulation `battery_sim` publishes `/battery_state`. It charges only while the
 robot really touches the contacts, and it runs 20 times as fast as a real battery
