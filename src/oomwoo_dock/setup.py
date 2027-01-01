@@ -39,6 +39,7 @@ setup(
     tests_require=['pytest'],
     entry_points={
         'console_scripts': [
+            'dock_cycle = oomwoo_dock.dock_cycle_node:main',
             'dock_detector = oomwoo_dock.dock_detector_node:main',
             'dock_drive = oomwoo_dock.dock_drive_node:main',
         ],

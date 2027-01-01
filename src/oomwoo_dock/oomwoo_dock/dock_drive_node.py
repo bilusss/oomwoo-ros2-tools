@@ -60,8 +60,8 @@ which is why the estimate is kept in the body frame and moved by each command.
 
 With exit_when_done (the default) the node exits once the attempt is over:
 code 0 when docked, 1 when it gave up. A launch file can end on that, so a
-finished run needs no Ctrl-C, and nothing is left publishing zero velocity
-over whatever drives the robot next.
+finished run needs no Ctrl-C. Without it the node stays, and ~/enable starts the
+next attempt; in between it leaves cmd_vel to whatever drives the robot next.
 """
 
 import math
@@ -135,6 +135,7 @@ class DockDrive(Node):
         self.beacon_visible = False
         self.odom = None
         self.cmd = Twist()
+        self.driving = False          # the last command may still be moving the robot
         self._docked_val = None
         latched = QoSProfile(
             depth=1, history=QoSHistoryPolicy.KEEP_LAST,
@@ -167,6 +168,9 @@ class DockDrive(Node):
 
     def _on_enable(self, msg: Bool) -> None:
         self.enabled = bool(msg.data)
+        if self.enabled:              # every attempt starts from nothing
+            self.attempts = self.confirms = 0
+            self.est = self.t_fix = None
         self.searched = 0.0
         self._set_state('SEARCH' if self.enabled else 'IDLE')
 
@@ -198,8 +202,11 @@ class DockDrive(Node):
     def _tick(self) -> None:
         """Run the state machine and publish a command."""
         if not self.enabled or self.state in ('IDLE', 'DONE'):
-            self._send(0.0, 0.0)
+            if self.driving:
+                self._send(0.0, 0.0)
+                self.driving = False
             return
+        self.driving = True
         age = (None if self.t_fix is None
                else (self.get_clock().now() - self.t_fix).nanoseconds * 1e-9)
         lost = self.est is None or age is None or age > self._p('pose_timeout_s')
