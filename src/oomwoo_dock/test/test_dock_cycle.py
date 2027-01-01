@@ -64,6 +64,7 @@ class World(Node):
         self.contact = True         # the dock has power
         self.blocked = False        # Nav2 can't reach the dock
         self.visible = True         # dock_drive finds the dock
+        self.hangs = False          # Nav2 never lets go of the planner's goal
         self.job = 'waiting'
         self.calls = []             # at the planner
         self.goals = 0
@@ -104,7 +105,8 @@ class World(Node):
             self.say('cleaning')
         elif response.success:
             self.say('stopping')    # Nav2 takes a moment to let go
-            self.after(0.3, lambda: self.say('paused' if name == 'pause' else 'cancelled'))
+            if not self.hangs:
+                self.after(0.3, lambda: self.say('paused' if name == 'pause' else 'cancelled'))
         return response
 
     async def _drive(self, handle):
@@ -316,6 +318,17 @@ def test_planner_started_by_somebody_else_in_the_dock(bench):
     b.world.say('cleaning')
     assert b.reach('undocking') and b.reach('cleaning')
     assert b.world.calls == ['pause', 'resume'] and b.world.pose[0] < -0.34
+
+
+def test_a_planner_that_does_not_let_go_is_an_error(bench):
+    b = bench(FLOOR)
+    assert b.call('start') and b.reach('cleaning')
+    b.world.hangs = True
+    assert b.call('dock') and b.reach('stopping') and b.reach('error', 'PLANNER_NOT_ANSWERING')
+    time.sleep(0.5)
+    assert b.states[-1]['state'] == 'error' and b.world.goals == 0
+    b.world.say('paused')                       # it did in the end
+    assert b.call('dock') and b.reach('docked', '')
 
 
 def test_left_on_the_floor_with_a_low_battery(bench):

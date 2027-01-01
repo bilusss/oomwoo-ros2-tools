@@ -349,8 +349,8 @@ class DockCycle(Node):
             self._go_home('LOW_BATTERY')
 
     def _error(self) -> None:
-        if self._charging() or self.job['state'] in BUSY:   # somebody helped
-            self._idle()
+        if self._charging() or self.job['state'] in ('cleaning', 'recovering'):
+            self._idle()                        # somebody helped
 
     def _cleaning(self) -> None:
         if self._low():
@@ -428,7 +428,7 @@ def cycle_status(cycle) -> dict:
     """
     state = {'RETURNING': 'returning', 'DOCKING': 'docking', 'DOCKED': 'docked',
              'LEAVING': 'undocking', 'ERROR': 'error'}.get(cycle.state)
-    if state is None or cycle.job['state'] in BUSY:
+    if state is None or state != 'error' and cycle.job['state'] in BUSY:
         return cycle.job
     reason = cycle.reason
     if state == 'docked' and cycle.go_on:
