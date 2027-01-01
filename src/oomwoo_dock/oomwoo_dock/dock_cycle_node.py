@@ -26,18 +26,18 @@ the robot from one to the next, so that only one of them drives at a time:
   DOCKED     charge, and go back to an interrupted job when there is enough
   LEAVING    drive straight out of the bay, where Nav2 can't plan
   STARTING   resume the job, or start a new one
-  LOST       kidnap_recovery has the robot and finds out where it is
-  SEARCHING  it did not: dock_search drives around until it sees the dock's beacon
+  LOST       stand still until localization_manager has found the pose on the map
+  SEARCHING  it has not: dock_search drives around until it sees the dock's beacon
   IDLE       on the floor with nothing to do
   ERROR      gave up; ~/start, ~/dock and ~/stop still work
 
 It goes home when the job is done, when the battery is low, and on ~/dock. Only
 a job that a low battery or a lost pose interrupted goes on by itself.
 
-After a first try to get home that failed it has itself localized anew, and after
+After a first try to get home that failed it has its pose looked up anew, and after
 the last one it looks for the dock, which somebody may have moved. In the dock a
 robot that was lost knows where it is, and one that was not knows where the dock
-is now.
+is now. A lost robot that looks for its dock asks for its pose again on the way.
 
   services    ~/start ~/pause ~/dock ~/stop      std_srvs/Trigger
   publishes   ~/status           std_msgs/String  (latched JSON with the fields of
@@ -46,17 +46,18 @@ is now.
   publishes   dock_drive/enable  std_msgs/Bool
   publishes   dock_search/enable std_msgs/Bool
   publishes   cmd_vel            geometry_msgs/Twist  (only while LEAVING)
-  publishes   kidnap_trigger     std_msgs/Empty       (localize anew, please)
   publishes   initialpose        geometry_msgs/PoseWithCovarianceStamped
                                                   (in the dock, if it was lost)
+  subscribes  initialpose        (anybody's: TF shows the new pose some time later)
   subscribes  coverage_planner/status  std_msgs/String
   subscribes  battery_state      sensor_msgs/BatteryState
   subscribes  dock_drive/state   std_msgs/String
   subscribes  dock_search/state  std_msgs/String
-  subscribes  kidnap_recovery/recovering           std_msgs/Bool
-  subscribes  kidnap_recovery/localization_status  std_msgs/String
+  subscribes  localization_lost  std_msgs/Empty
+  subscribes  localization_manager/recovery_action  std_msgs/String
   looks up    TF global_frame, odom_frame -> robot_base_frame
   srv clnt    coverage_planner/start pause resume cancel  std_srvs/Trigger
+  srv clnt    localization_manager/recover                std_srvs/Trigger
   action clnt navigate_to_pose   nav2_msgs/NavigateToPose
 """
 
@@ -102,7 +103,7 @@ DEFAULTS = {
     'return_timeout_s': 300.0,
     'dock_timeout_s': 180.0,
     'locate_timeout_s': 60.0,
-    'seed_timeout_s': 10.0,       # from a pose for AMCL until TF shows it
+    'locate_again_s': 20.0,       # while it looks for the dock: ask for the pose again
     'search_timeout_s': 1800.0,
     'charge_timeout_s': 5.0,      # from standing in the dock to the first current, or
                                   # from standing outside to the last
@@ -135,10 +136,11 @@ class DockCycle(Node):
         self.done_t = None            # when it said that the robot is in
         self.charged_t = None         # when it was last seen charging
         self.search_state = None      # dock_search's
-        self.relocating = False       # kidnap_recovery drives
-        self.lost = False             # the pose on the map is wrong
+        self.lost = False             # the scan does not fit the map at AMCL's pose
+        self.unsure = False           # localization_manager is looking for a better one
+        self.asked_t = None           # when it was asked last
+        self.settled_t = None         # when TF shows the pose that AMCL was told
         self.seek = False             # Nav2 did not get it to the dock: look for it
-        self.seed_t = None            # when it told AMCL its pose, until TF shows it
         self.dock = (self._p('dock_x'), self._p('dock_y'),
                      math.radians(self._p('dock_yaw_deg')))
         self.goal = None              # Nav2's handle
@@ -154,7 +156,6 @@ class DockCycle(Node):
         self.enable_pub = self.create_publisher(Bool, 'dock_drive/enable', 10)
         self.search_pub = self.create_publisher(Bool, 'dock_search/enable', 10)
         self.cmd_pub = self.create_publisher(Twist, 'cmd_vel', 10)
-        self.locate_pub = self.create_publisher(Empty, 'kidnap_trigger', 10)
         self.pose_pub = self.create_publisher(
             PoseWithCovarianceStamped, 'initialpose', 10)
         self.create_subscription(
@@ -162,10 +163,12 @@ class DockCycle(Node):
         self.create_subscription(BatteryState, 'battery_state', self._on_battery, 10)
         self.create_subscription(String, 'dock_drive/state', self._on_drive, 10)
         self.create_subscription(String, 'dock_search/state', self._on_search, 10)
+        self.create_subscription(Empty, 'localization_lost', self._on_lost, 10)
         self.create_subscription(
-            Bool, 'kidnap_recovery/recovering', self._on_recovering, 10)
+            String, 'localization_manager/recovery_action', self._on_recovery, 10)
         self.create_subscription(
-            String, 'kidnap_recovery/localization_status', self._on_localization, 10)
+            PoseWithCovarianceStamped, 'initialpose', self._settle, 10)
+        self.locate = self.create_client(Trigger, 'localization_manager/recover')
         self.planner = {
             name: self.create_client(Trigger, 'coverage_planner/' + name)
             for name in ('start', 'pause', 'resume', 'cancel')}
@@ -194,24 +197,40 @@ class DockCycle(Node):
     def _on_search(self, msg: String) -> None:
         self.search_state = msg.data
 
-    def _on_recovering(self, msg: Bool) -> None:
-        """Let go of the robot: kidnap_recovery drives as long as this is True."""
-        self.relocating = msg.data
-        if not msg.data or self.state in ('IDLE', 'DOCKED', 'ERROR', 'PAUSING', 'LOST'):
-            return
+    def _on_lost(self, _msg: Empty) -> None:
+        """Stop what needs the pose: the scan does not fit the map there."""
+        self.lost = self.unsure = True
         if self.state in ('CLEANING', 'STARTING'):
             self.go_on = True
             self._halt('pause', 'job', 'LOCALIZATION_LOST')
-        else:
-            self.go_on |= self.after == 'job'
+        elif self.state == 'RETURNING':
             self._let_go()
             self._enter('LOST', self.reason)
 
-    def _on_localization(self, msg: String) -> None:
-        if 'LOCALIZATION_LOST' in msg.data:         # it gave up
-            self.lost = True
-        elif 'RELOCALIZED' in msg.data:
+    def _on_recovery(self, msg: String) -> None:
+        """Take the answer: AMCL gets a new pose, or no place is clearly the right one."""
+        self.unsure = False
+        if msg.data == 'commit':
             self.lost = False
+            self._settle()
+
+    def _settle(self, _msg=None) -> None:
+        """
+        Note when TF will show the pose that AMCL has just been given.
+
+        AMCL dates map -> odom into the future, by its transform_tolerance, and the
+        latest pose in TF is made with the transform for now. So the old pose goes
+        on until the transforms that AMCL has already sent are used up.
+        """
+        now = self.get_clock().now()
+        try:
+            last = rclpy.time.Time.from_msg(self.tf_buffer.lookup_transform(
+                self._p('global_frame'), self._p('odom_frame'),
+                rclpy.time.Time()).header.stamp, now.clock_type)
+        except TransformException:
+            last = now
+        ahead = min(max((last - now).nanoseconds * 1e-9, 0.0), 10.0)
+        self.settled_t = now + rclpy.duration.Duration(seconds=ahead + 0.5)
 
     def _charging(self) -> bool:
         return self.battery is not None and self.battery.power_supply_status in CHARGING
@@ -238,7 +257,7 @@ class DockCycle(Node):
     def _at_dock(self):
         """Return (depth, lateral, heading) in the dock's frame, None without a pose."""
         pose = self._pose()
-        if pose is None or self.lost:
+        if pose is None or self.lost or self.unsure:
             return None
         x, y, yaw = self.dock
         dx, dy = pose[0] - x, pose[1] - y
@@ -342,6 +361,8 @@ class DockCycle(Node):
         """Have Nav2 drive to the point in front of the dock, or dock_search find it."""
         if self._in_bay():
             self._enter('LEAVING', reason, 'home')
+        elif self.unsure or self._late():
+            self._enter('LOST', reason)
         elif self.lost or self.seek:
             self.search_state = None
             self.search_pub.publish(Bool(data=True))
@@ -355,9 +376,8 @@ class DockCycle(Node):
         self.tries += 1
         left = self._p('max_tries') - self.tries
         self.get_logger().warn('%s, %d tries left' % (problem, left))
-        if self.tries == 1 and not self.seek and problem != 'NO_CHARGE':
-            self.locate_pub.publish(Empty())    # it may not be where it thinks it is
-            self._enter('LOST', problem)
+        if self.tries == 1 and not self.seek and problem != 'NO_CHARGE' and self._ask():
+            self._enter('LOST', problem)        # it may not be where it thinks it is
         elif left > 0:
             self._return(problem, self._p('retry_s'))
         elif self.seek or problem == 'NO_CHARGE':
@@ -365,6 +385,14 @@ class DockCycle(Node):
         else:
             self.tries, self.seek = 0, True     # the dock may not be where it was
             self._return(problem)
+
+    def _ask(self) -> bool:
+        """Have localization_manager match a scan with the map. It answers later."""
+        if not self.locate.service_is_ready():
+            return False
+        self.unsure, self.asked_t = True, self.get_clock().now()
+        self.locate.call_async(Trigger.Request())
+        return True
 
     def _locate(self) -> None:
         """In the bay: now it knows where it is, or where the dock is."""
@@ -380,35 +408,24 @@ class DockCycle(Node):
             msg.pose.covariance[0] = msg.pose.covariance[7] = 0.02 ** 2
             msg.pose.covariance[35] = 0.03 ** 2
             self.pose_pub.publish(msg)
-            self.seed_t = self.get_clock().now()
+            self._settle()
         elif self.seek and self._pose() is not None:
             x, y, yaw = self._pose()            # tail first: the bay runs backwards
             self.dock = (x + seat * math.cos(yaw), y + seat * math.sin(yaw), yaw + math.pi)
             self.get_logger().warn(
                 'the dock has moved: its mouth is at (%.2f, %.2f), %.0f deg'
                 % (*self.dock[:2], math.degrees(math.remainder(self.dock[2], 2 * math.pi))))
-        self.lost = self.seek = False
+        self.lost = self.unsure = self.seek = False
 
     def _late(self) -> bool:
-        """
-        Return True as long as TF does not show the pose from _locate().
-
-        AMCL dates map -> odom into the future, by its transform_tolerance. So the
-        transform that belongs to now is that old, and so is every correction in it.
-        """
-        if self.seed_t is not None:
-            at = self._at_dock()
-            if self._since(self.seed_t) > self._p('seed_timeout_s') or (
-                    at is not None and math.cos(at[2]) < -0.9
-                    and math.hypot(at[0] - self._p('seat_m'), at[1]) < 0.15):
-                self.seed_t = None
-        return self.seed_t is not None
+        """Return True as long as TF still shows the pose from before the last one."""
+        return self.settled_t is not None and self.get_clock().now() < self.settled_t
 
     def _work(self) -> None:
         """Give the robot to the planner."""
         if self._in_bay():
             self._enter('LEAVING', '', 'job')
-        elif self.lost:                         # first find out where it is
+        elif self.lost or self.unsure or self._late():      # first find out where it is
             self.go_on = True
             self._return('LOCALIZATION_LOST')
         else:
@@ -493,9 +510,7 @@ class DockCycle(Node):
 
     def _pausing(self) -> None:
         if self.job['state'] not in BUSY:
-            if self.relocating and self.after != 'idle':
-                self._enter('LOST', self.reason)
-            elif self.after == 'home':
+            if self.after == 'home':
                 self._return(self.reason)
             elif self.after == 'job':
                 self._work()
@@ -513,12 +528,17 @@ class DockCycle(Node):
             self._try_again('DOCK_UNREACHABLE')
 
     def _lost(self) -> None:
-        if self._for() < 1.0 or self.relocating and self._for() < self._p('locate_timeout_s'):
-            return
-        if self.go_on and not self._low():
-            self._work()
-        else:
-            self._return(self.reason)
+        if self.unsure:
+            if self._for() > self._p('locate_timeout_s'):
+                self.unsure = False                         # nobody answers
+            elif self.asked_t is None or self.asked_t < self.entered:
+                self._ask()         # it says no if it is at it already, and it may not be
+                self.asked_t = self.get_clock().now()
+        elif not self._late():
+            if self.go_on and not self._low():
+                self._work()
+            else:
+                self._return(self.reason)
 
     def _searching(self) -> None:
         if self.search_state == 'FOUND':
@@ -526,6 +546,11 @@ class DockCycle(Node):
         elif self.search_state == 'NOTHING' or self._for() > self._p('search_timeout_s'):
             self._let_go()
             self._enter('ERROR', 'DOCK_NOT_FOUND')
+        elif not (self.lost or self.unsure or self.seek):   # it knows where it is again
+            self._let_go()
+            self._enter('LOST', self.reason)
+        elif self.lost and self._since(self.asked_t or self.entered) > self._p('locate_again_s'):
+            self._ask()             # it has moved, and another scan may tell
 
     def _docking(self) -> None:
         if self.drive_state == 'DONE':
@@ -539,6 +564,8 @@ class DockCycle(Node):
             self._try_again('DOCK_NOT_FOUND')
 
     def _docked(self) -> None:
+        if self.lost:
+            self._locate()
         if self.job['state'] in BUSY:           # started at the planner itself:
             self._halt('pause', 'job', '')      # it can't get out of the bay
         elif not self._charging():
@@ -549,9 +576,6 @@ class DockCycle(Node):
 
     def _leaving(self) -> None:
         """Drive straight out; the odometry measures it, as AMCL can be wrong in the bay."""
-        if self._late():                        # the planner would start with a wrong pose
-            self.entered = self.get_clock().now()
-            return
         pose, way = self._pose('odom_frame'), 0.0
         if pose is not None:
             self.left = self.left or pose

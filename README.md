@@ -246,19 +246,22 @@ when the job is done and when the battery is below 20 %. Once it has charged to 
 goes back to a job that a low battery interrupted. A docking counts only when
 `/battery_state` says that the battery is charging.
 
-If it does not get home, it localizes itself anew and tries twice more. After that it no
+If it does not get home, it has its pose checked and tries twice more. After that it no
 longer trusts the map and looks for the dock: `dock_search` drives around with nothing
 but the LiDAR, the odometry and the bumpers, and turns the robot's tail to one wall
 after the other, until the receivers see the dock's beacon. That also finds a dock that
 somebody has moved.
 
-A robot that is carried off in the middle of its work localizes itself
-(`oomwoo_nav_localize`) and goes on. If it can't, it looks for the dock in the same way.
-In the dock it knows again where it is, charges, and goes back to the job. To try that:
+When somebody carries the robot off in the middle of its work, `localization_health`
+sees that the LiDAR no longer fits the map. The robot stops, `localization_manager` looks
+for the new pose, and the job goes on. `dock_cycle` is also the behaviour behind its
+fallback, `dock_search`: without a clear answer the robot looks for its dock in the same
+way, and asks for the pose again as it drives. In the dock it knows where it is, charges,
+and goes back to the job. To try that:
 
 ```bash
-ros2 service call /kidnap_injector/kidnap std_srvs/srv/Trigger              # carry it off
-ros2 launch oomwoo_sim_support dock_cycle.launch.py match_score_ok:=2.0     # it can't localize itself
+ros2 service call /kidnap_injector/kidnap std_srvs/srv/Trigger               # carry it off
+ros2 launch oomwoo_sim_support dock_cycle.launch.py accept_confidence:=2.0   # no pose is clear enough
 ```
 
 `/dock_cycle/status` is the state of the whole robot, in the format of

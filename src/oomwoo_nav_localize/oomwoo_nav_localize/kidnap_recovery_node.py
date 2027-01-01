@@ -27,8 +27,6 @@ the particle filter.
 Interfaces:
   sub   /amcl_pose        geometry_msgs/PoseWithCovarianceStamped
   sub   /kidnap_trigger   std_msgs/Empty   (optional external "you were moved")
-  sub   /initialpose      geometry_msgs/PoseWithCovarianceStamped
-                          (after a failure: somebody else knows where it is)
   srv c /reinitialize_global_localization  std_srvs/Empty  (AMCL)
   pub   /cmd_vel          geometry_msgs/Twist   (exclusive while recovering)
   pub   ~/localization_status  oomwoo status (published as diagnostic string+bool)
@@ -175,8 +173,6 @@ class KidnapRecovery(Node):
             PoseWithCovarianceStamped, 'amcl_pose', self._on_amcl, amcl_qos())
         self.create_subscription(
             Empty, 'kidnap_trigger', self._on_trigger, 10)
-        self.create_subscription(
-            PoseWithCovarianceStamped, 'initialpose', self._on_initialpose, 10)
         self.create_subscription(LaserScan, 'scan', self._on_scan, sensor_qos())
         self.create_subscription(OccupancyGrid, 'map', self._on_map, map_qos())
 
@@ -217,11 +213,6 @@ class KidnapRecovery(Node):
         if self.state != State.RECOVERING:
             self.get_logger().warn('kidnap_trigger received -> entering recovery')
             self._enter_recovery()
-
-    def _on_initialpose(self, _msg: PoseWithCovarianceStamped) -> None:
-        if self.state == State.FAILED:
-            self.state = State.TRACKING
-            self.get_logger().info('told where the robot is -> back to TRACKING')
 
     def _on_scan(self, msg: LaserScan) -> None:
         n = len(msg.ranges)
@@ -284,10 +275,15 @@ class KidnapRecovery(Node):
             # Do NOT keep spamming zero cmd_vel: with ~/recovering=False a
             # downstream consumer (dock-cycle) is entitled to drive, and this
             # node must not stomp its commands every tick. The single stop
-            # Twist was already sent on entry to FAILED. A small covariance
-            # does not end this: AMCL can be sure of the wrong place. A new
-            # kidnap_trigger does, or an initialpose from somebody who knows
-            # (a person, or dock-cycle once the robot stands in its dock).
+            # Twist was already sent on entry to FAILED. If AMCL reconverges
+            # on its own (covariance back under the OK gate), return to
+            # TRACKING instead of staying lost forever.
+            if self.last_trace is not None \
+                    and self.last_trace < self.ok_trace:
+                self.state = State.TRACKING
+                self.get_logger().info(
+                    'covariance recovered while FAILED -> back to TRACKING')
+                self._publish_status('LOCALIZED', True)
 
     def _do_recovery(self, now) -> None:
         # Recovery = global SCAN-MATCH relocalization:

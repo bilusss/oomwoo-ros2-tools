@@ -29,6 +29,7 @@ import pytest
 
 import rclpy
 from rclpy.action import ActionServer, CancelResponse
+from rclpy.duration import Duration
 from rclpy.executors import SingleThreadedExecutor
 from rclpy.node import Node
 from rclpy.qos import QoSDurabilityPolicy, QoSProfile
@@ -66,13 +67,15 @@ class World(Node):
         self.visible = True         # dock_drive finds the dock
         self.hangs = False          # Nav2 never lets go of the planner's goal
         self.dock = DOCKED          # the robot's pose in it
-        self.astray = 0.0           # the pose on the map is so far off
-        self.delay = 0.0            # until TF shows a pose that AMCL was told
-        self.began = []             # how far it was off when the planner got the robot
-        self.knows = True           # kidnap_recovery finds out where the robot is
+        self.astray = 0.0           # AMCL is so far off, in x
+        self.ahead = 0.0            # AMCL dates map -> odom so far into the future
+        self.sent = [(0.0, 0.0)]    # (that time, astray)
+        self.began = []             # how far TF was off when the planner got the robot
+        self.knows = True           # localization_manager finds the pose
         self.findable = True        # dock_search finds the dock
-        self.relocating = self.searching = False
-        self.relocations = self.searches = 0
+        self.matching = self.searching = False
+        self.matches = self.searches = 0
+        self.search_takes = 0.4
         self.stuck = False          # the wheels turn, and the robot stays in the bay
         self.turned = 0.0           # by the wheels while it was stuck
         self.job = 'waiting'
@@ -92,11 +95,12 @@ class World(Node):
             cancel_callback=lambda _goal: CancelResponse.ACCEPT)
         self.drive_pub = self.create_publisher(String, 'dock_drive/state', 10)
         self.create_subscription(Bool, 'dock_drive/enable', self._dock, 10)
-        self.recovering_pub = self.create_publisher(
-            Bool, 'kidnap_recovery/recovering', 10)
-        self.localization_pub = self.create_publisher(
-            String, 'kidnap_recovery/localization_status', 10)
-        self.create_subscription(Empty, 'kidnap_trigger', self.kidnapped, 10)
+        self.lost_pub = self.create_publisher(Empty, 'localization_lost', 10)
+        self.action_pub = self.create_publisher(
+            String, 'localization_manager/recovery_action', 10)
+        self.create_service(Trigger, 'localization_manager/recover', self._recover)
+        self.pose_pub = self.create_publisher(
+            PoseWithCovarianceStamped, 'initialpose', 10)
         self.create_subscription(
             PoseWithCovarianceStamped, 'initialpose', self._on_initialpose, 10)
         self.search_pub = self.create_publisher(String, 'dock_search/state', 10)
@@ -121,7 +125,8 @@ class World(Node):
         response.success = {'start': not busy and not paused, 'pause': busy,
                             'resume': paused, 'cancel': busy or paused}[name]
         if response.success and name in ('start', 'resume'):
-            self.began.append(self.astray)
+            now = time.time()
+            self.began.append([astray for when, astray in self.sent if when <= now][-1])
             self.say('cleaning')
         elif response.success:
             self.say('stopping')    # Nav2 takes a moment to let go
@@ -169,31 +174,42 @@ class World(Node):
             self.drive_pub.publish(String(data='DONE' if found else 'IDLE'))
         self.docking = False
 
-    def kidnapped(self, _msg=None):
-        self.relocations += 1
-        self.recovering_pub.publish(Bool(data=True))
-        # it takes a scan before it drives: that is when the others have to let go
-        self.after(0.6, lambda: setattr(self, 'relocating', True))
-        self.after(0.9, self._relocated)
+    def kidnapped(self, astray):
+        """Carry it off: the scan does not fit any more, and localization_manager sees it."""
+        self.astray = astray
+        self.lost_pub.publish(Empty())
+        self._recover(None, Trigger.Response())
 
-    def _relocated(self):
-        self.relocating = False
-        self.astray *= not self.knows
-        self.localization_pub.publish(String(
-            data='reason_code=' + ('RELOCALIZED' if self.knows else 'LOCALIZATION_LOST')))
-        self.recovering_pub.publish(Bool(data=False))
+    def _recover(self, _request, response):
+        response.success = not self.matching
+        if not self.matching:
+            self.matching = True
+            self.matches += 1
+            self.after(0.5, self._matched)
+        return response
+
+    def _matched(self):
+        self.matching = False
+        if self.knows:
+            msg = PoseWithCovarianceStamped()
+            x, y, yaw = self.pose
+            msg.pose.pose.position.x, msg.pose.pose.position.y = x, y
+            msg.pose.pose.orientation.z = math.sin(yaw / 2.0)
+            msg.pose.pose.orientation.w = math.cos(yaw / 2.0)
+            self.pose_pub.publish(msg)
+        self.action_pub.publish(String(data='commit' if self.knows else 'dock_search'))
 
     def _on_initialpose(self, msg):
         at = msg.pose.pose
         pose = (at.position.x, at.position.y, 2.0 * math.atan2(at.orientation.z, at.orientation.w))
         assert pose == pytest.approx(self.pose)
-        self.after(self.delay, lambda: setattr(self, 'astray', 0.0))
+        self.astray = 0.0
 
     def _search(self, msg):
         self.searching = msg.data
         if msg.data:
             self.searches += 1
-            self.after(0.4, self._search_end)
+            self.after(self.search_takes, self._search_end)
 
     def _search_end(self):
         if self.searching:
@@ -219,10 +235,12 @@ class World(Node):
         elif self.speed:
             x, y = x + dx, y + dy
             self.pose = (x, y, yaw)
-        for parent, child, pose in (('odom', 'base_footprint', (x + self.turned, y, yaw)),
-                                    ('map', 'odom', (self.astray - self.turned, 0.0, 0.0))):
+        self.sent.append((now + self.ahead, self.astray))
+        for parent, child, pose, ahead in (
+                ('odom', 'base_footprint', (x + self.turned, y, yaw), 0.0),
+                ('map', 'odom', (self.astray - self.turned, 0.0, 0.0), self.ahead)):
             t = TransformStamped()
-            t.header.stamp = self.get_clock().now().to_msg()
+            t.header.stamp = (self.get_clock().now() + Duration(seconds=ahead)).to_msg()
             t.header.frame_id, t.child_frame_id = parent, child
             t.transform.translation.x, t.transform.translation.y = pose[:2]
             t.transform.rotation.z = math.sin(pose[2] / 2.0)
@@ -238,7 +256,7 @@ class World(Node):
         drivers = [n for n, on in (
             ('planner', self.job in ('cleaning', 'stopping')), ('nav2', self.nav_runs),
             ('dock_drive', self.docking), ('dock_cycle', self.speed != 0.0),
-            ('kidnap_recovery', self.relocating), ('dock_search', self.searching)) if on]
+            ('dock_search', self.searching)) if on]
         if len(drivers) > 1:
             self.clash.append(drivers)
 
@@ -350,7 +368,7 @@ def test_it_tries_again_and_says_when_it_gives_up(bench):
     b = bench(FLOOR)
     b.world.blocked, b.world.findable = True, False
     assert b.call('dock') and b.reach('searching', 'DOCK_UNREACHABLE')
-    assert b.world.goals == 3 and b.world.relocations == 1      # after the first
+    assert b.world.goals == 3 and b.world.matches == 1          # after the first
     assert b.reach('error', 'DOCK_NOT_FOUND') and b.world.searches == 1
     b.world.blocked, b.world.visible = False, False
     assert b.call('dock') and b.reach('returning', 'DOCK_NOT_FOUND')
@@ -364,24 +382,25 @@ def test_it_tries_again_and_says_when_it_gives_up(bench):
     assert b.reach('docked')
 
 
-def test_a_kidnapped_robot_finds_out_where_it_is_and_goes_on(bench):
+def test_a_kidnapped_robot_gets_its_pose_and_goes_on(bench):
     b = bench(FLOOR)
+    b.world.ahead = 1.5                         # as AMCL does, by 5 s
+    time.sleep(0.5)
     assert b.call('start') and b.reach('cleaning')
-    b.world.astray = 2.0
-    b.world.kidnapped()
+    b.world.kidnapped(2.0)
     assert b.reach('recovering', 'LOCALIZATION_LOST') and b.reach('cleaning')
     assert b.world.calls == ['start', 'pause', 'resume'] and b.world.searches == 0
+    assert b.world.began == [0.0, 0.0]          # the planner never saw the old pose
     assert b.call('dock') and b.reach('returning')
-    b.world.kidnapped()                         # and the same on the way home
+    b.world.kidnapped(2.0)                      # and the same on the way home
     assert b.reach('recovering') and b.reach('returning') and b.reach('docked', '')
 
 
 def test_a_robot_that_stays_lost_looks_for_the_dock_and_then_knows(bench):
     b = bench(FLOOR)
     assert b.call('start') and b.reach('cleaning')
-    b.world.astray, b.world.knows = 2.0, False
-    b.world.level = 0.5
-    b.world.kidnapped()
+    b.world.knows, b.world.level = False, 0.5
+    b.world.kidnapped(2.0)
     assert b.reach('searching', 'LOCALIZATION_LOST') and b.reach('docked', 'CHARGING_TO_RESUME')
     assert b.wait(lambda: b.world.astray == 0.0)
     assert b.world.goals == 0 and b.world.searches == 1
@@ -389,20 +408,41 @@ def test_a_robot_that_stays_lost_looks_for_the_dock_and_then_knows(bench):
     assert b.reach('cleaning') and b.world.calls == ['start', 'pause', 'resume']
     # lost while it waits on the floor: nothing happens before the next command
     assert b.call('pause') and b.reach('paused')
-    b.world.astray = -1.0
-    b.world.kidnapped()
+    b.world.kidnapped(-1.0)
     time.sleep(1.0)
     assert b.states[-1]['state'] == 'paused' and b.world.searches == 1
-    b.world.delay = 1.5                         # longer than it takes to drive out
+    b.world.ahead = 2.5                         # longer than it takes to drive out
+    time.sleep(0.1)
     assert b.call('start') and b.reach('searching') and b.reach('cleaning')
     assert b.world.began[-1] == 0.0
+
+
+def test_it_may_learn_its_pose_while_it_looks_for_the_dock(bench):
+    b = bench(FLOOR, locate_again_s=0.5)
+    b.world.search_takes = 30.0
+    assert b.call('start') and b.reach('cleaning')
+    b.world.knows = False
+    b.world.kidnapped(2.0)
+    assert b.reach('searching') and b.wait(lambda: b.world.matches >= 3)
+    b.world.knows = True                        # from here one scan is enough
+    assert b.reach('cleaning') and b.world.calls == ['start', 'pause', 'resume']
+    assert not b.world.searching and b.world.searches == 1
+
+
+def test_an_unclear_answer_does_not_make_it_lost(bench):
+    b = bench(FLOOR)
+    b.world.knows, b.world.visible = False, False
+    assert b.call('dock') and b.reach('recovering')     # no dock: is the pose right?
+    b.world.visible = True
+    assert b.reach('docked') and b.world.matches == 1   # it can't tell, and tries again
+    assert b.world.goals == 2 and b.world.searches == 0
 
 
 def test_a_dock_that_was_moved_is_found_and_remembered(bench):
     b = bench(FLOOR)
     b.world.dock = (-4.0, 1.95, -math.pi / 2)   # its bay opens towards -y now
     assert b.call('dock') and b.reach('searching', 'DOCK_NOT_FOUND')
-    assert b.world.relocations == 1
+    assert b.world.matches == 1
     assert b.reach('docked', '') and b.world.pose == b.world.dock and b.world.goals == 3
     assert b.call('start') and b.reach('cleaning')
     b.world.pose = FLOOR
