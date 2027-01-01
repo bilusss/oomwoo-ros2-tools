@@ -11,11 +11,12 @@
 # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 # See the License for the specific language governing permissions and
 # limitations under the License.
-"""A docking driver that stays up shares cmd_vel with whatever else drives."""
+"""A docking driver that stays up: when it drives, and when it gives up."""
 
 from oomwoo_dock.dock_drive_node import DockDrive
 
 import rclpy
+from rclpy.duration import Duration
 from rclpy.parameter import Parameter
 
 from std_msgs.msg import Bool
@@ -47,6 +48,25 @@ def test_it_drives_only_while_enabled_and_starts_each_attempt_afresh():
 
         node._on_enable(Bool(data=True))
         assert node.attempts == node.confirms == 0 and node.est is None
+    finally:
+        node.destroy_node()
+        rclpy.shutdown()
+
+
+def test_it_does_not_wait_forever_for_the_next_fix():
+    rclpy.init()
+    node = DockDrive()
+    try:
+        sent = []
+        node.cmd_pub.publish = lambda m: sent.append((m.linear.x, m.angular.z))
+        node._on_enable(Bool(data=True))
+        node._set_state('GOTO')
+        node.est = (0.5, 0.0, 0.0)
+        for age, state in ((10.0, 'GOTO'), (16.0, 'IDLE')):
+            node.t_fix = node.get_clock().now() - Duration(seconds=age)
+            node._tick()
+            assert node.state == state and sent[-1] == (0.0, 0.0)
+        assert node.exit_code == 1              # exit_when_done is on by default
     finally:
         node.destroy_node()
         rclpy.shutdown()

@@ -105,7 +105,8 @@ DEFAULTS = {
     'k_lateral': 2.5,
     'k_heading': 1.8,
     'omega_max': 0.8,
-    'pose_timeout_s': 3.0,        # no fix for this long: go back to searching
+    'pose_timeout_s': 3.0,        # no fix for this long: stop and wait for one
+    'hold_timeout_s': 15.0,       # no fix for this long: give up this attempt
     'search_omega': 0.5,          # rad/s, spinning to look for the dock
     'search_omega_beacon': 0.0,   # beacon in view: stop and let the LiDAR fit
     'search_max_turns': 2.0,      # give up after this much spinning
@@ -216,10 +217,17 @@ class DockDrive(Node):
             # spinning and never arrive (4 of 12 docked with that rule, 10
             # without). Fits are intermittent and odometry covers the gaps. Near
             # the mouth spinning would also sweep the robot through the dock.
+            self._send(0.0, 0.0)
+            if age is not None and age > self._p('hold_timeout_s'):
+                # Standing still shows the LiDAR nothing new. In 111 dockings a
+                # gap ended within 5 s, or it lasted for a minute and more.
+                self.get_logger().warn('no dock fix for %.1f s; giving up' % age)
+                self._set_state('IDLE')
+                self._finish(1)
+                return
             self.get_logger().warn(
                 'no dock fix for %.1f s; holding' % (age or 0.0),
                 throttle_duration_sec=2.0)
-            self._send(0.0, 0.0)
             return
         if lost:
             self.confirms = 0
