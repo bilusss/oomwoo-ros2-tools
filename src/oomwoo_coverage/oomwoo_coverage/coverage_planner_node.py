@@ -30,6 +30,7 @@ Interfaces (as actually wired):
   publishes   ~/cleaning_active std_msgs/Bool           (latched; False = paused or done)
   publishes   ~/status          std_msgs/String         (latched JSON, see job_status)
   services    ~/start ~/pause ~/resume ~/cancel         std_srvs/Trigger
+  srv clnt    reset_coverage    std_srvs/Trigger  (before every job but the first)
 
 Coverage feedback is EXTERNAL by design and must be stated plainly: this node
 does not estimate its own coverage. In the sim harness the feedback comes from
@@ -141,26 +142,18 @@ class CoveragePlanner(Node):
         self.keepout: Optional[np.ndarray] = None         # bool[H,W], True = no-go
         self.total_free_cells = 0
         self.robot_xy = None            # latest robot pose (map frame), for seeding
-        self.ext_ratio = 0.0            # coverage %, from the coverage_meter
-        self.ratio_seen = False         # somebody publishes it
-        self.plan_started = False       # a goal is in flight or accepted
+        self._new_job()
         self.goals_rejected = 0         # navigate_to_pose rejections in a row
         self.rejected_since = None      # first rejection of the current streak
         self.rejected_warned = None     # last warning about the streak
-        self.finished = False
-        self.end = None                 # (state, reason_code) once finished
-        self.paused = False             # by ~/pause, until ~/resume
         # False: wait for ~/start instead of cleaning as soon as Nav2 is up
         self.declare_parameter('autostart', True)
         self.start_wanted = self.get_parameter('autostart').value
         self.status = None              # last ~/status published
-        self.cached_poses = None        # boustrophedon plan, computed once
-        self.last_attempt = None        # time of last goal send (for retry)
         self.retry_period = 5.0         # s between goal retries on rejection
         self.goal_handle = None
         self.goal_seq = 0               # answers to any older goal are ignored
         self.goals_open = set()         # those Nav2 may still be driving to
-        self.wp_index = 0              # next waypoint to visit
         self.goal_deadline = None      # per-waypoint watchdog start
         self.declare_parameter('goal_timeout_sec', 30.0)
         self.goal_timeout = self.get_parameter('goal_timeout_sec').value
@@ -193,8 +186,6 @@ class CoveragePlanner(Node):
         self.reach_tol = self.get_parameter('reach_tol').value
         self.min_transit_len = self.get_parameter('min_transit_len').value
         self.robot_yaw = 0.0            # latest heading (map frame)
-        self._drive_best_dist = None   # reactive-drive no-progress tracking
-        self._drive_progress_t = None
         self.tf_buffer = Buffer()
         self.tf_listener = TransformListener(self.tf_buffer, self)
         self.declare_parameter('max_retries', 3)
@@ -203,9 +194,7 @@ class CoveragePlanner(Node):
         # non-zero, i.e. the base may still be driving on it
         self._pass_cmd_live = False
         self.awaiting = False
-        self.wp_retries = 0
         self.next_send = None
-        self.gapfill_passes = 0
         self.declare_parameter('max_gapfill', 3)
         self.max_gapfill = self.get_parameter('max_gapfill').value
         # Wedge escape: when Nav2 gives up on several waypoints in a row the
@@ -233,7 +222,6 @@ class CoveragePlanner(Node):
         self.bumper_fresh_sec = self.get_parameter('bumper_fresh_sec').value
         self.contact_aware_escape = self.get_parameter('contact_aware_escape').value
         self.bumper_hold_escape_sec = self.get_parameter('bumper_hold_escape_sec').value
-        self.consecutive_skips = 0
         self.escape_until = None
         self._bump_left_t = None       # last /bumper_left/contact time
         self._bump_right_t = None      # last /bumper_right/contact time
@@ -252,8 +240,6 @@ class CoveragePlanner(Node):
         self.declare_parameter('max_escapes', 25)            # per-run safety cap
         self.wedge_avoid_radius = self.get_parameter('wedge_avoid_radius').value
         self.max_escapes = self.get_parameter('max_escapes').value
-        self.wedge_zones = []        # [(x, y, r), ...] world-frame no-go pockets
-        self.escapes_done = 0
 
         # --- ROS plumbing -------------------------------------------------
         # Coverage % comes from the coverage_meter (ground-truth based), so this
@@ -263,11 +249,9 @@ class CoveragePlanner(Node):
             OccupancyGrid, 'map', self._on_map, latched_qos())
         self.create_subscription(
             OccupancyGrid, 'keepout_filter_mask', self._on_keepout, latched_qos())
-        self.create_subscription(
-            Float32, 'coverage_ratio', self._on_ratio, 10)
-        self.covered_grid = None
-        self.create_subscription(
-            OccupancyGrid, 'covered_grid', self._on_covered, latched_qos())
+        self.coverage_subs = []
+        self._listen_to_coverage()
+        self.reset_client = self.create_client(Trigger, 'reset_coverage')
         # AMCL latches amcl_pose (transient_local) and only republishes on
         # motion — match its durability or a still robot never sends a pose
         self.create_subscription(
@@ -314,6 +298,27 @@ class CoveragePlanner(Node):
                 f'{TICK_HZ_RANGE[1]:g} Hz; using {self.tick_hz} Hz')
         self.create_timer(1.0 / self.tick_hz, self._tick)
         self.get_logger().info('coverage_planner up; waiting for /map')
+
+    def _new_job(self) -> None:
+        """Set everything that belongs to one job, for the first and for each next one."""
+        self.plan_started = False       # a goal is in flight or accepted
+        self.finished = False
+        self.end = None                 # (state, reason_code) once finished
+        self.paused = False             # by ~/pause, until ~/resume
+        self.cached_poses = None        # boustrophedon plan, computed once
+        self.last_attempt = None        # time of last goal send (for retry)
+        self.wp_index = 0               # next waypoint to visit
+        self.wp_retries = 0
+        self.gapfill_passes = 0
+        self.consecutive_skips = 0
+        self.wedge_zones = []           # [(x, y, r), ...] world-frame no-go pockets
+        self.escapes_done = 0
+        self._drive_best_dist = None    # reactive-drive no-progress tracking
+        self._drive_progress_t = None
+        self.ext_ratio = 0.0            # coverage %, from the coverage_meter
+        self.ratio_seen = False         # somebody publishes it
+        self.feedback_warned = False
+        self.covered_grid = None
 
     # ---------------------------------------------------------------- maps
     def _on_map(self, msg: OccupancyGrid) -> None:
@@ -365,13 +370,42 @@ class CoveragePlanner(Node):
 
     def _warn_if_no_feedback(self) -> None:
         """Warn once if the sweep started without external coverage feedback."""
-        if self.plan_started and not self.ratio_seen \
-                and not getattr(self, 'feedback_warned', False):
+        if self.plan_started and not self.ratio_seen and not self.feedback_warned \
+                and self._elapsed(self.last_attempt) > 5.0:    # it reports once a second
             self.feedback_warned = True
             self.get_logger().warn(
                 'no coverage feedback on "coverage_ratio" — waypoint skipping, '
                 'gap-fill and stop_at_target are inert this run. In sim, wire '
                 'the coverage_meter; on a robot, wire a coverage estimator.')
+
+    def _listen_to_coverage(self) -> None:
+        if not self.coverage_subs:
+            self.coverage_subs = [
+                self.create_subscription(
+                    Float32, 'coverage_ratio', self._on_ratio, 10),
+                self.create_subscription(
+                    OccupancyGrid, 'covered_grid', self._on_covered, latched_qos())]
+
+    def _restart_coverage(self) -> None:
+        """
+        Have the coverage source forget the last job, and ignore it until it has.
+
+        With the old grid the next job would find the floor clean and end at
+        once. The source publishes the empty grid and then answers, so that new
+        subscriptions can't get the old one.
+        """
+        while self.coverage_subs:
+            self.destroy_subscription(self.coverage_subs.pop())
+        if self.reset_client.service_is_ready():
+            self.reset_client.call_async(Trigger.Request()).add_done_callback(
+                self._on_coverage_reset)
+        else:
+            self.get_logger().warn(
+                'no "reset_coverage" service: this job runs without coverage feedback')
+
+    def _on_coverage_reset(self, future) -> None:
+        if future.result().success:
+            self._listen_to_coverage()
 
     def _on_covered(self, msg: OccupancyGrid) -> None:
         self.covered_grid = np.asarray(msg.data, dtype=np.int8).reshape(
@@ -878,9 +912,12 @@ class CoveragePlanner(Node):
 
     # ---------------------------------------------------------- job control
     def _on_start(self, _request, response):
-        """Start the job (only needed with autostart:=false)."""
-        response.success = not self.start_wanted and not self.finished
-        response.message = 'starting' if response.success else 'nothing to start'
+        """Start the next job once the last is over, or the first with autostart:=false."""
+        response.success = self.finished or not self.start_wanted
+        response.message = 'starting' if response.success else 'already started'
+        if self.finished:
+            self._new_job()
+            self._restart_coverage()
         self.start_wanted = True
         return self._answer(response)
 
@@ -920,7 +957,7 @@ class CoveragePlanner(Node):
         return response
 
     def _finish(self, state, reason_code) -> None:
-        """End the job for good."""
+        """End the job for good: ~/start begins a new one."""
         self._halt()
         self.finished = True
         self.end = (state, reason_code)

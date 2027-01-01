@@ -190,21 +190,39 @@ ros2 launch oomwoo_sim_support coverage_regression.launch.py gui:=true
 (Headless is the default; `gui:=true` needs a display, e.g. `docker run` with
 X11 forwarding as in the makerspet simulation tutorial.)
 
-### Pausing and resuming a coverage job
+### Pausing, resuming and repeating a coverage job
 
 ```bash
 ros2 service call /coverage_planner/pause  std_srvs/srv/Trigger   # stop, keep the place in the plan
 ros2 service call /coverage_planner/resume std_srvs/srv/Trigger   # go on from there
 ros2 service call /coverage_planner/cancel std_srvs/srv/Trigger   # end the job
+ros2 service call /coverage_planner/start  std_srvs/srv/Trigger   # when it is over: the next one
 ros2 topic echo /coverage_planner/status                          # JSON, latched
 ```
 
-`state` in the status is `waiting`, `cleaning`, `recovering`, `stopping`, `paused`,
-`done` or `cancelled`. After a pause the job is `stopping` until Nav2 has confirmed
-that its goal is over. Once it is `paused` anything else may drive the robot, for
-example to the dock: after `resume` it goes back to the waypoint it was at.
-With the planner parameter `autostart:=false` the job waits for
-`/coverage_planner/start`.
+After a pause the job is `stopping` until Nav2 has confirmed that its goal is over.
+Once it is `paused` anything else may drive the robot, for example to the dock: after
+`resume` it goes back to the waypoint it was at. With the planner parameter
+`autostart:=false` the first job waits for `start`, too.
+
+A new job plans the whole floor again. Before it starts, the planner calls
+`reset_coverage`, which whoever publishes `covered_grid` should offer (here
+`/coverage_meter/reset`). Without that service the old coverage would be wrong, so the
+planner ignores it, and the job cleans every row but fills no gaps.
+
+| `state` | `reason_code` | |
+|---|---|---|
+| `waiting` | `WAITING_FOR_START` | with `autostart:=false` |
+| `waiting` | `WAITING_FOR_MAP`, `WAITING_FOR_POSE`, `WAITING_FOR_NAV2` | what is still missing |
+| `cleaning` | empty | |
+| `recovering` | `BUMPER_OR_WEDGE` | backing away from something it has touched, or out of a tight spot |
+| `stopping`, then `paused` | `PAUSE_REQUESTED` | |
+| `stopping`, then `cancelled` | `CANCEL_REQUESTED` | |
+| `stopping`, then `done` | `SWEEP_COMPLETE` | all rows and gap-fill passes are done |
+| `stopping`, then `done` | `TARGET_REACHED` | with `stop_at_target:=true` |
+
+Other programs may rely on these codes: there can be more of them later, but none is
+renamed or gets another meaning.
 
 ### Other vacuum models
 

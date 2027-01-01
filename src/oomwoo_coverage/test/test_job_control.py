@@ -33,7 +33,7 @@ from rclpy.callback_groups import ReentrantCallbackGroup
 from rclpy.executors import MultiThreadedExecutor
 from rclpy.node import Node
 
-from std_msgs.msg import Bool, String
+from std_msgs.msg import Bool, Float32, String
 
 from std_srvs.srv import Trigger
 
@@ -76,16 +76,57 @@ class FakeNav2(Node):
         return NavigateToPose.Result()
 
 
+def room(value):
+    """Return a grid of 4 x 4 m with the same value everywhere."""
+    grid = OccupancyGrid()
+    grid.info.width = grid.info.height = 80
+    grid.info.resolution = 0.05
+    grid.data = [value] * 6400
+    return grid
+
+
+class FakeMeter(Node):
+    """Say that all or none of the floor is covered, ten times a second."""
+
+    def __init__(self, resettable):
+        super().__init__('fake_meter')
+        self.resettable = resettable    # 'yes', 'no' (no service) or 'refuses'
+        self.covered = False
+        self.resets = 0
+        self.ratio_pub = self.create_publisher(Float32, 'coverage_ratio', 10)
+        self.grid_pub = self.create_publisher(
+            OccupancyGrid, 'covered_grid', latched_qos())
+        self.create_timer(0.1, self.report)
+        if resettable != 'no':
+            self.create_service(Trigger, 'reset_coverage', self._on_reset,
+                                callback_group=ReentrantCallbackGroup())
+
+    def report(self):
+        self.ratio_pub.publish(Float32(data=float(self.covered)))
+        self.grid_pub.publish(room(100 if self.covered else 0))
+
+    def _on_reset(self, _request, response):
+        time.sleep(0.5)                 # and goes on reporting the old job
+        response.success = self.resettable == 'yes'
+        if response.success:
+            self.covered = False
+            self.report()
+            self.resets += 1
+        return response
+
+
 class Bench:
     """The planner on a 4 x 4 m room, the stand-in, and what the planner says."""
 
-    def __init__(self, *parameters):
+    def __init__(self, *parameters, meter=None):
         args = [a for p in parameters for a in ('-p', f'coverage_planner:{p}')]
         # a domain of its own: colcon tests the packages in parallel
         rclpy.init(args=['--ros-args', *args] if args else None, domain_id=91)
         self.nav2 = FakeNav2()
         self.planner = CoveragePlanner()
         self.node = Node('bench')
+        self.meter = meter and FakeMeter(resettable=meter)
+        self.nodes = [n for n in (self.nav2, self.planner, self.node, self.meter) if n]
         self.twists, self.active, self.status = [], [], []
         self.node.create_subscription(
             Twist, 'cmd_vel',
@@ -97,17 +138,13 @@ class Bench:
             String, '/coverage_planner/status',
             lambda m: self.status.append(json.loads(m.data)), latched_qos())
         self.executor = MultiThreadedExecutor(num_threads=8)
-        for node in (self.nav2, self.planner, self.node):
+        for node in self.nodes:
             self.executor.add_node(node)
         self.thread = threading.Thread(target=self.executor.spin, daemon=True)
         self.thread.start()
 
-        room = OccupancyGrid()
-        room.info.width = room.info.height = 80
-        room.info.resolution = 0.05
-        room.data = [0] * 6400
         self.map_pub = self.node.create_publisher(OccupancyGrid, 'map', latched_qos())
-        self.map_pub.publish(room)
+        self.map_pub.publish(room(0))
         self.pose_pub = self.node.create_publisher(
             PoseWithCovarianceStamped, 'amcl_pose', latched_qos())
         self.be_at(2.0, 2.0)
@@ -141,7 +178,7 @@ class Bench:
         self.nav2.closing = True
         time.sleep(0.1)
         self.executor.shutdown(timeout_sec=2.0)
-        for node in (self.nav2, self.planner, self.node):
+        for node in self.nodes:
             node.destroy_node()
         rclpy.shutdown()
         self.thread.join(timeout=5.0)
@@ -151,8 +188,8 @@ class Bench:
 def bench():
     made = []
 
-    def make(*parameters):
-        made.append(Bench(*parameters))
+    def make(*parameters, **options):
+        made.append(Bench(*parameters, **options))
         return made[-1]
     yield make
     for b in made:
@@ -246,9 +283,47 @@ def test_cancel_ends_the_job(bench):
     assert b.call('cancel')
     assert b.wait(lambda: b.nav2.running == 0 and b.state() == 'cancelled')
     assert b.active[-1] is False and b.status[-1]['recoverable'] is False
-    for name in ('start', 'pause', 'resume', 'cancel'):
+    for name in ('pause', 'resume', 'cancel'):
         assert not b.call(name)
+    time.sleep(0.5)
     assert len(b.nav2.goals) == 1
+
+
+def test_start_after_the_end_begins_a_new_job(bench):
+    b = bench('stop_at_target:=true', meter='yes')
+    assert b.wait(lambda: b.nav2.running == 1)
+    assert not b.call('start')                  # one job at a time
+    plan = len(b.planner.cached_poses)
+    b.planner.wedge_zones, b.planner.escapes_done = [(0.0, 0.0, 9.0)], 25
+    b.meter.covered = True
+    assert b.wait(lambda: b.state() == 'done') and b.nav2.running == 0
+    # the meter takes its time to forget the last job: until then the floor
+    # still looks clean, but that must not end the new one
+    assert b.call('start') and not b.call('start')
+    assert b.wait(lambda: b.nav2.running == 1 and b.state() == 'cleaning')
+    assert b.wait(lambda: b.planner.ratio_seen and b.planner.covered_grid is not None)
+    assert b.meter.resets == 1 and b.planner.ext_ratio == 0.0
+    assert b.nav2.running == 1 and b.state() == 'cleaning'
+    assert len(b.planner.cached_poses) == plan and b.planner.escapes_done == 0
+    # it listens to the meter again, and the same goes for a cancelled job
+    b.meter.covered = True
+    assert b.wait(lambda: b.state() == 'done')
+    assert b.call('start') and b.wait(lambda: b.state() == 'cleaning')
+    assert b.call('cancel') and b.wait(lambda: b.state() == 'cancelled')
+    assert b.call('start') and b.wait(lambda: b.meter.resets == 3)
+    assert b.wait(lambda: b.nav2.running == 1 and b.state() == 'cleaning')
+    assert b.active[-1] is True
+
+
+@pytest.mark.parametrize('resettable', ['no', 'refuses'])
+def test_next_job_without_a_reset_ignores_the_old_coverage(bench, resettable):
+    b = bench(meter=resettable)
+    assert b.wait(lambda: b.nav2.running == 1)
+    b.meter.covered = True
+    assert b.call('cancel') and b.wait(lambda: b.state() == 'cancelled')
+    assert b.call('start') and b.wait(lambda: b.nav2.running == 1)
+    time.sleep(1.0)
+    assert b.state() == 'cleaning' and b.planner.covered_grid is None
 
 
 def test_autostart_false_waits_for_start(bench):

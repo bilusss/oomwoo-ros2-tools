@@ -140,6 +140,7 @@ def generate_launch_description() -> LaunchDescription:
         remappings=[('map', '/map'),
                     ('coverage_ratio', '/coverage_meter/ratio'),
                     ('covered_grid', '/coverage_meter/covered_grid'),
+                    ('reset_coverage', '/coverage_meter/reset'),
                     ('navigate_to_pose', '/navigate_to_pose'),
                     ('keepout_filter_mask', KEEPOUT_MASK_TOPIC)])
 
