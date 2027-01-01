@@ -63,6 +63,8 @@ def generate_launch_description() -> LaunchDescription:
         DeclareLaunchArgument('robot_model', default_value='oomwoo_one'),
         # gui:=true watches this exact regression in the Gazebo GUI
         DeclareLaunchArgument('gui', default_value='false'),
+        # robot_wheels: odometry from the wheels, with their slip
+        DeclareLaunchArgument('odom_source', default_value='ground_truth'),
         # contact_aware:=false restores the legacy blind straight reverse escape
         # (for A/B against the bumper-directed peel-off escape)
         DeclareLaunchArgument('contact_aware', default_value='true'),
@@ -104,6 +106,7 @@ def generate_launch_description() -> LaunchDescription:
             'yaw': LaunchConfiguration('yaw'),
             'robot_model': LaunchConfiguration('robot_model'),
             'gui': LaunchConfiguration('gui'),
+            'odom_source': LaunchConfiguration('odom_source'),
             'keepout_mask': LaunchConfiguration('keepout_mask'),
         }.items())
 

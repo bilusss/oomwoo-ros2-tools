@@ -92,6 +92,11 @@ def generate_launch_description() -> LaunchDescription:
         # The regression launches pin robot_model:=oomwoo_one so CI gates stay
         # reproducible regardless of the machine's kaia config.
         DeclareLaunchArgument('robot_model', default_value='config'),
+        # Who owns /odom and odom->base_footprint, as in oomwoo_gazebo's
+        # world.launch.py. ground_truth knows where the robot is even while its
+        # wheels spin against a piece of furniture; robot_wheels does not.
+        DeclareLaunchArgument('odom_source', default_value='ground_truth',
+                              choices=['ground_truth', 'robot_wheels']),
     ]
     with_nav = IfCondition(LaunchConfiguration('with_nav'))
     gui = IfCondition(LaunchConfiguration('gui'))
@@ -171,7 +176,9 @@ def generate_launch_description() -> LaunchDescription:
         bridge_sim = os.path.join(pkg_robot, 'config', 'gz_bridge.yaml')
 
         robot_description = ParameterValue(
-            Command(['xacro ', xacro_file]), value_type=str)
+            Command(['xacro ', xacro_file,
+                     ' odom_source:=', LaunchConfiguration('odom_source')]),
+            value_type=str)
         rsp = Node(
             package='robot_state_publisher',
             executable='robot_state_publisher', output='screen',
