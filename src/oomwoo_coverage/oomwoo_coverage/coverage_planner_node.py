@@ -138,6 +138,7 @@ class CoveragePlanner(Node):
 
         # --- state --------------------------------------------------------
         self.map_msg: Optional[OccupancyGrid] = None
+        self.floor_mask: Optional[np.ndarray] = None      # bool[H,W], free on the map
         self.free_mask: Optional[np.ndarray] = None       # bool[H,W], inflated-free
         self.keepout: Optional[np.ndarray] = None         # bool[H,W], True = no-go
         self.total_free_cells = 0
@@ -361,6 +362,7 @@ class CoveragePlanner(Node):
         free = _free_mask(grid, infl, keepout,
                           self.robot_radius / info.resolution)
 
+        self.floor_mask = (grid == FREE) if keepout is None else (grid == FREE) & ~keepout
         self.free_mask = free
         self.total_free_cells = int(free.sum())
 
@@ -478,11 +480,11 @@ class CoveragePlanner(Node):
         # seed the reachable set from the robot's current cell
         rcx = int((self.robot_xy[0] - ox) / res)
         rcy = int((self.robot_xy[1] - oy) / res)
-        seed = _nearest_true(self.free_mask, rcx, rcy)
+        reachable, seed = _floor_to_clean(
+            self.free_mask, self.floor_mask, rcx, rcy)
         if seed is None:
             self.get_logger().warn('robot not on reachable free space')
             return []
-        reachable = _flood_fill(self.free_mask, seed)
         # keep for gap-fill: its targets must obey the same reachability
         # invariant as the sweep, or disconnected free islands (e.g. the
         # outside-the-walls region some maps load as free) get re-targeted
@@ -1392,6 +1394,35 @@ def _nearest_true(mask: np.ndarray, cx: int, cy: int, max_r: int = 25):
             ys, xs = np.where(sub)
             return (y0 + int(ys[0]), x0 + int(xs[0]))
     return None
+
+
+def _floor_to_clean(free_mask: np.ndarray, floor_mask: np.ndarray, cx: int, cy: int):
+    """
+    Return the part of free_mask to sweep from cell (cx, cy), and its nearest cell.
+
+    That is the part the robot stands in. Between the legs of a table, however,
+    the grown obstacles leave it a nook of a few cells that is too small to
+    sweep, and the robot, which got in there, can also get out. So if another
+    part of the same open floor (floor_mask: no walls or no-go zones between
+    them) is more than ten times as large as the nook, that one is swept.
+    """
+    here = _nearest_true(floor_mask, cx, cy)
+    if here is None:
+        return None, None
+    left = free_mask & _flood_fill(floor_mask, here)
+    seed = _nearest_true(left, cx, cy)
+    if seed is None:
+        return None, None
+    near = largest = _flood_fill(left, seed)
+    left &= ~near
+    while left.any():
+        part = _flood_fill(left, tuple(np.argwhere(left)[0]))
+        left &= ~part
+        if part.sum() > largest.sum():
+            largest = part
+    if largest.sum() <= 10 * near.sum():
+        return near, seed
+    return largest, _nearest_true(largest, cx, cy, max_r=max(largest.shape))
 
 
 def _decompose_cells(reachable: np.ndarray):
