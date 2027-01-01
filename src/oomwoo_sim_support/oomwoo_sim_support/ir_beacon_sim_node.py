@@ -43,8 +43,12 @@ The model, in order of what actually limits it:
 Signal strength falls as 1/r^2 and carries noise, so `~/left` and `~/right` look
 like something a real receiver would report.
 
+What stands between the robot and the dock hides the beacon: the LiDAR, which
+looks over the floor at about the same height, says if something does.
+
   subscribes  odom_truth   nav_msgs/Odometry   (ground truth; sim only)
   subscribes  odom         nav_msgs/Odometry   (used while odom_truth is silent)
+  subscribes  scan         sensor_msgs/LaserScan (SensorData QoS)
 
 The world publishes the true pose on /odom_truth only with
 odom_source:=robot_wheels. With the default, ground_truth, it is /odom that
@@ -62,6 +66,7 @@ base_link. Moving it to base_link needs the range, which a bearing sensor does
 not have; done with a guessed range it was 4-5 deg out at the window's edge.
 """
 
+import collections
 import math
 import random
 
@@ -70,6 +75,9 @@ from nav_msgs.msg import Odometry
 import rclpy
 from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
+from rclpy.qos import qos_profile_sensor_data
+
+from sensor_msgs.msg import LaserScan
 
 from std_msgs.msg import Bool, Float32
 
@@ -93,6 +101,7 @@ DEFAULTS = {
     'rx_y': 0.030,
     'rx_splay_deg': 25.0,
     'rx_fov_deg': 50.0,
+    'lidar_x': 0.0745,
     'baffle_len': 0.010,             # fin between them, aft of the receivers
     'noise': 0.02,                   # relative, on each receiver
     'publish_hz': 20.0,
@@ -102,6 +111,10 @@ DEFAULTS = {
 def wrap(a):
     """Wrap an angle to (-pi, pi]."""
     return math.remainder(a, 2.0 * math.pi)
+
+
+def _seconds(stamp):
+    return stamp.sec + stamp.nanosec * 1e-9
 
 
 class IrBeaconSim(Node):
@@ -114,12 +127,16 @@ class IrBeaconSim(Node):
             self.declare_parameter(name, default)
         self.pose = None
         self.t_truth = None           # when odom_truth last delivered
+        self.poses = collections.deque(maxlen=100)      # (time, pose), for the scans
+        self.scan = None              # (pose, message)
         self.left_pub = self.create_publisher(Float32, '~/left', 10)
         self.right_pub = self.create_publisher(Float32, '~/right', 10)
         self.vis_pub = self.create_publisher(Bool, '~/visible', 10)
         self.bearing_pub = self.create_publisher(Float32, '~/bearing', 10)
         self.create_subscription(Odometry, 'odom_truth', self._on_truth, 10)
         self.create_subscription(Odometry, 'odom', self._on_odom, 10)
+        self.create_subscription(
+            LaserScan, 'scan', self._on_scan, qos_profile_sensor_data)
         self.create_timer(1.0 / max(self._p('publish_hz'), 1.0), self._tick)
         self.get_logger().info(
             'ir_beacon_sim: dock at (%.2f, %.2f, %.0f deg), beacon visible within'
@@ -146,6 +163,25 @@ class IrBeaconSim(Node):
         yaw = math.atan2(2.0 * (q.w * q.z + q.x * q.y),
                          1.0 - 2.0 * (q.y * q.y + q.z * q.z))
         self.pose = (msg.pose.pose.position.x, msg.pose.pose.position.y, yaw)
+        self.poses.append((_seconds(msg.header.stamp), self.pose))
+
+    def _on_scan(self, msg: LaserScan) -> None:
+        if self.poses:
+            t = _seconds(msg.header.stamp)
+            self.scan = min(self.poses, key=lambda p: abs(p[0] - t))[1], msg
+
+    def _hidden(self, bx, by) -> bool:
+        """Return True if the LiDAR sees something in front of the beacon."""
+        if self.scan is None:
+            return False
+        (x, y, yaw), scan = self.scan
+        x += self._p('lidar_x') * math.cos(yaw)
+        y += self._p('lidar_x') * math.sin(yaw)
+        beam = round((math.atan2(by - y, bx - x) - yaw - scan.angle_min)
+                     / scan.angle_increment)
+        n = len(scan.ranges)        # the beam to it or one beside it gets there
+        return max(scan.ranges[(beam + k) % n] for k in (-1, 0, 1)) < (
+            math.hypot(bx - x, by - y) - 0.10)
 
     def _beacon_world(self):
         """Beacon position in the world frame."""
@@ -167,7 +203,7 @@ class IrBeaconSim(Node):
         off_axis = abs(wrap(to_robot - (byaw + math.pi)))
         rng = math.hypot(rx - bx, ry - by)
         lit = (off_axis < math.radians(self._p('beacon_half_angle_deg'))
-               and rng < self._p('beacon_range_m'))
+               and rng < self._p('beacon_range_m') and not self._hidden(bx, by))
 
         signals = {}
         for side, sign in (('left', 1.0), ('right', -1.0)):
