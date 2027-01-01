@@ -64,6 +64,7 @@ def generate_launch_description() -> LaunchDescription:
         # gui:=true watches this exact regression in the Gazebo GUI
         DeclareLaunchArgument('gui', default_value='false'),
         # robot_wheels: odometry from the wheels, with their slip
+        # scan_odometry: the same, put right by the LiDAR
         DeclareLaunchArgument('odom_source', default_value='ground_truth'),
         # contact_aware:=false restores the legacy blind straight reverse escape
         # (for A/B against the bumper-directed peel-off escape)
