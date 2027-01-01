@@ -61,6 +61,7 @@ def generate_launch_description() -> LaunchDescription:
         DeclareLaunchArgument('executor', default_value='reactive'),
         DeclareLaunchArgument('battery_start', default_value='1.0'),
         DeclareLaunchArgument('battery_speedup', default_value='20.0'),
+        DeclareLaunchArgument('battery_charge_w', default_value='40.0'),
         DeclareLaunchArgument('gui', default_value='false'),
     ]
     dock = {name: ParameterValue(LaunchConfiguration(name), value_type=float)
@@ -85,7 +86,9 @@ def generate_launch_description() -> LaunchDescription:
                  'start': ParameterValue(
                      LaunchConfiguration('battery_start'), value_type=float),
                  'speedup': ParameterValue(
-                     LaunchConfiguration('battery_speedup'), value_type=float)}],
+                     LaunchConfiguration('battery_speedup'), value_type=float),
+                 'charge_w': ParameterValue(
+                     LaunchConfiguration('battery_charge_w'), value_type=float)}],
              remappings=[('cleaning_active', '/coverage_planner/cleaning_active')]),
         Node(package='oomwoo_dock', executable='dock_cycle', output='screen',
              parameters=[sim_time, dock]),
