@@ -102,6 +102,7 @@ DEFAULTS = {
     'return_timeout_s': 300.0,
     'dock_timeout_s': 180.0,
     'locate_timeout_s': 60.0,
+    'seed_timeout_s': 10.0,       # from a pose for AMCL until TF shows it
     'search_timeout_s': 1800.0,
     'charge_timeout_s': 5.0,      # from standing in the dock to the first current, or
                                   # from standing outside to the last
@@ -137,6 +138,7 @@ class DockCycle(Node):
         self.relocating = False       # kidnap_recovery drives
         self.lost = False             # the pose on the map is wrong
         self.seek = False             # Nav2 did not get it to the dock: look for it
+        self.seed_t = None            # when it told AMCL its pose, until TF shows it
         self.dock = (self._p('dock_x'), self._p('dock_y'),
                      math.radians(self._p('dock_yaw_deg')))
         self.goal = None              # Nav2's handle
@@ -378,6 +380,7 @@ class DockCycle(Node):
             msg.pose.covariance[0] = msg.pose.covariance[7] = 0.02 ** 2
             msg.pose.covariance[35] = 0.03 ** 2
             self.pose_pub.publish(msg)
+            self.seed_t = self.get_clock().now()
         elif self.seek and self._pose() is not None:
             x, y, yaw = self._pose()            # tail first: the bay runs backwards
             self.dock = (x + seat * math.cos(yaw), y + seat * math.sin(yaw), yaw + math.pi)
@@ -385,6 +388,21 @@ class DockCycle(Node):
                 'the dock has moved: its mouth is at (%.2f, %.2f), %.0f deg'
                 % (*self.dock[:2], math.degrees(math.remainder(self.dock[2], 2 * math.pi))))
         self.lost = self.seek = False
+
+    def _late(self) -> bool:
+        """
+        Return True as long as TF does not show the pose from _locate().
+
+        AMCL dates map -> odom into the future, by its transform_tolerance. So the
+        transform that belongs to now is that old, and so is every correction in it.
+        """
+        if self.seed_t is not None:
+            at = self._at_dock()
+            if self._since(self.seed_t) > self._p('seed_timeout_s') or (
+                    at is not None and math.cos(at[2]) < -0.9
+                    and math.hypot(at[0] - self._p('seat_m'), at[1]) < 0.15):
+                self.seed_t = None
+        return self.seed_t is not None
 
     def _work(self) -> None:
         """Give the robot to the planner."""
@@ -531,6 +549,9 @@ class DockCycle(Node):
 
     def _leaving(self) -> None:
         """Drive straight out; the odometry measures it, as AMCL can be wrong in the bay."""
+        if self._late():                        # the planner would start with a wrong pose
+            self.entered = self.get_clock().now()
+            return
         pose, way = self._pose('odom_frame'), 0.0
         if pose is not None:
             self.left = self.left or pose

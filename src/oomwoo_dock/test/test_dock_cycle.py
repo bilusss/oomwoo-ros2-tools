@@ -67,6 +67,8 @@ class World(Node):
         self.hangs = False          # Nav2 never lets go of the planner's goal
         self.dock = DOCKED          # the robot's pose in it
         self.astray = 0.0           # the pose on the map is so far off
+        self.delay = 0.0            # until TF shows a pose that AMCL was told
+        self.began = []             # how far it was off when the planner got the robot
         self.knows = True           # kidnap_recovery finds out where the robot is
         self.findable = True        # dock_search finds the dock
         self.relocating = self.searching = False
@@ -119,6 +121,7 @@ class World(Node):
         response.success = {'start': not busy and not paused, 'pause': busy,
                             'resume': paused, 'cancel': busy or paused}[name]
         if response.success and name in ('start', 'resume'):
+            self.began.append(self.astray)
             self.say('cleaning')
         elif response.success:
             self.say('stopping')    # Nav2 takes a moment to let go
@@ -184,7 +187,7 @@ class World(Node):
         at = msg.pose.pose
         pose = (at.position.x, at.position.y, 2.0 * math.atan2(at.orientation.z, at.orientation.w))
         assert pose == pytest.approx(self.pose)
-        self.astray = 0.0
+        self.after(self.delay, lambda: setattr(self, 'astray', 0.0))
 
     def _search(self, msg):
         self.searching = msg.data
@@ -380,7 +383,8 @@ def test_a_robot_that_stays_lost_looks_for_the_dock_and_then_knows(bench):
     b.world.level = 0.5
     b.world.kidnapped()
     assert b.reach('searching', 'LOCALIZATION_LOST') and b.reach('docked', 'CHARGING_TO_RESUME')
-    assert b.world.astray == 0.0 and b.world.goals == 0 and b.world.searches == 1
+    assert b.wait(lambda: b.world.astray == 0.0)
+    assert b.world.goals == 0 and b.world.searches == 1
     b.world.level = 0.9
     assert b.reach('cleaning') and b.world.calls == ['start', 'pause', 'resume']
     # lost while it waits on the floor: nothing happens before the next command
@@ -389,8 +393,9 @@ def test_a_robot_that_stays_lost_looks_for_the_dock_and_then_knows(bench):
     b.world.kidnapped()
     time.sleep(1.0)
     assert b.states[-1]['state'] == 'paused' and b.world.searches == 1
+    b.world.delay = 1.5                         # longer than it takes to drive out
     assert b.call('start') and b.reach('searching') and b.reach('cleaning')
-    assert b.world.astray == 0.0
+    assert b.world.began[-1] == 0.0
 
 
 def test_a_dock_that_was_moved_is_found_and_remembered(bench):
