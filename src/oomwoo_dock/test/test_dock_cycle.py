@@ -364,6 +364,18 @@ def test_home_by_command_waits_for_start(bench):
     assert b.states[-1]['state'] == 'docked'
 
 
+def test_sent_home_just_after_somebody_took_it_out_of_the_dock(bench):
+    b = bench(DOCKED)
+    assert b.reach('docked', '')
+    b.world.pose = FLOOR                        # it notices this a second later
+    assert b.call('dock')
+    assert b.reach('returning', 'DOCK_REQUESTED') and b.reach('docked', '')
+    b.world.pose = FLOOR                        # taken out, and nobody said anything
+    assert b.wait(lambda: b.states[-1]['state'] not in ('docked', 'returning'))
+    time.sleep(0.5)
+    assert b.states[-1]['state'] == 'waiting' and b.world.goals == 1
+
+
 def test_it_tries_again_and_says_when_it_gives_up(bench):
     b = bench(FLOOR)
     b.world.blocked, b.world.findable = True, False
@@ -394,6 +406,14 @@ def test_a_kidnapped_robot_gets_its_pose_and_goes_on(bench):
     assert b.call('dock') and b.reach('returning')
     b.world.kidnapped(2.0)                      # and the same on the way home
     assert b.reach('recovering') and b.reach('returning') and b.reach('docked', '')
+
+
+def test_taken_out_of_the_dock_it_does_not_think_that_it_is_in_there(bench):
+    b = bench(DOCKED)
+    assert b.reach('docked', '')
+    b.world.pose = FLOOR
+    b.world.kidnapped(2.0)                      # the world checks what AMCL is told
+    assert b.call('dock') and b.reach('returning') and b.reach('docked', '')
 
 
 def test_a_robot_that_stays_lost_looks_for_the_dock_and_then_knows(bench):

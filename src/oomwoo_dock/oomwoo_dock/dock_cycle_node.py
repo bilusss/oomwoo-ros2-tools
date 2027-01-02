@@ -135,6 +135,7 @@ class DockCycle(Node):
         self.drive_state = None       # dock_drive's last word in this attempt
         self.done_t = None            # when it said that the robot is in
         self.charged_t = None         # when it was last seen charging
+        self.home_t = None            # when it was last sent home while in the dock
         self.search_state = None      # dock_search's
         self.lost = False             # the scan does not fit the map at AMCL's pose
         self.unsure = False           # localization_manager is looking for a better one
@@ -298,8 +299,10 @@ class DockCycle(Node):
         self.go_on = False
         if self.state == 'ERROR' and self._charging():
             self._enter('DOCKED')               # it did not get out
+        elif self.state == 'DOCKED':
+            self.home_t = self.get_clock().now()        # if it still is there
         elif self.after != 'home' and self.state not in (
-                'RETURNING', 'DOCKING', 'DOCKED', 'LOST', 'SEARCHING'):
+                'RETURNING', 'DOCKING', 'LOST', 'SEARCHING'):
             self._go_home('DOCK_REQUESTED')
         return self._answer(response, True, 'going to the dock, or there')
 
@@ -564,13 +567,19 @@ class DockCycle(Node):
             self._try_again('DOCK_NOT_FOUND')
 
     def _docked(self) -> None:
-        if self.lost:
+        if self.lost and self._charging():      # and not just taken out of the dock
             self._locate()
         if self.job['state'] in BUSY:           # started at the planner itself:
             self._halt('pause', 'job', '')      # it can't get out of the bay
         elif not self._charging():
             if self._since(self.charged_t) > self._p('charge_timeout_s'):
-                self._try_again('NO_CHARGE') if self.go_on else self._enter('IDLE')
+                if self.go_on:
+                    self._try_again('NO_CHARGE')
+                elif self.home_t is not None and self._since(self.home_t) < self._for() \
+                        and (self.home_t - self.charged_t).nanoseconds > -2e9:
+                    self._go_home('DOCK_REQUESTED')     # taken out, and sent home
+                else:
+                    self._enter('IDLE')
         elif self.go_on and self._level() >= self._p('resume_battery'):
             self._work()
 
