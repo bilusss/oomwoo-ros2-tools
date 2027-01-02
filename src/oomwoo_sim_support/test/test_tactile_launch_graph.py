@@ -163,7 +163,7 @@ class TactileLaunchGraphTests(unittest.TestCase):
                            'long_axis': 'true', 'contact_aware': 'true', 'executor': 'nav2',
                            'v_cruise': '0.35', 'min_transit_len': '0.7',
                            'escape_turn_in_place': 'true', 'bumper_reflex': 'true',
-                           'max_escapes': '100'}.items():
+                           'max_escapes': '100', 'autostart': 'true'}.items():
             ctx.launch_configurations[key] = value
         node = next(e for e in module.generate_launch_description().entities
                     if isinstance(e, Node) and e.node_executable == 'coverage_planner')
