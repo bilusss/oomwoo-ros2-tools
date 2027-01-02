@@ -1,14 +1,14 @@
 {
-  "name": "scan1",
+  "name": "omni1",
   "kit_ref": "m11",
   "arms": [
     {
       "inst": "1",
-      "ref": "78103a9bb034dc37640c8e792adf21b47731100d"
+      "ref": "71a81fd286cc16803e82527f9f0eb29f5194dad1"
     },
     {
       "inst": "2",
-      "ref": "d796c8392ffddbc3eda377233cb9dc53ecdd7af6"
+      "ref": "618c3b50a1b0ace02003cd4308efa14563d5f79b"
     }
   ],
   "cases": [
@@ -17,70 +17,84 @@
       "world": "test_room",
       "executor": "reactive",
       "runs": 3,
-      "args": "odom_source:=scan_odometry"
+      "args": ""
     },
     {
       "label": "tr_nav2",
       "world": "test_room",
       "executor": "nav2",
       "runs": 2,
-      "args": "odom_source:=scan_odometry"
+      "args": ""
     },
     {
       "label": "lr_reactive",
       "world": "living_room",
       "executor": "reactive",
-      "runs": 4,
-      "args": "odom_source:=scan_odometry"
+      "runs": 5,
+      "args": ""
     },
     {
       "label": "lr_nav2",
       "world": "living_room",
       "executor": "nav2",
-      "runs": 3,
-      "args": "odom_source:=scan_odometry"
+      "runs": 4,
+      "args": ""
     },
     {
       "label": "a01e6ff14_r",
       "world": "sd:sd_01e6ff14",
       "executor": "reactive",
       "runs": 2,
-      "args": "odom_source:=scan_odometry"
+      "args": ""
     },
     {
       "label": "a43f2fe58_r",
       "world": "sd:sd_43f2fe58",
       "executor": "reactive",
       "runs": 2,
-      "args": "odom_source:=scan_odometry"
+      "args": ""
     },
     {
       "label": "a4622525a_r",
       "world": "sd:sd_4622525a",
       "executor": "reactive",
       "runs": 2,
-      "args": "odom_source:=scan_odometry"
+      "args": ""
     },
     {
       "label": "a4a785828_r",
       "world": "sd:sd_4a785828",
       "executor": "reactive",
       "runs": 2,
-      "args": "odom_source:=scan_odometry"
+      "args": ""
     },
     {
       "label": "ad41feb2e_r",
       "world": "sd:sd_d41feb2e",
       "executor": "reactive",
       "runs": 2,
-      "args": "odom_source:=scan_odometry"
+      "args": ""
     },
     {
       "label": "af9cb46b7_r",
       "world": "sd:sd_f9cb46b7",
       "executor": "reactive",
       "runs": 2,
-      "args": "odom_source:=scan_odometry"
+      "args": ""
+    },
+    {
+      "label": "af9cb46b7_d2_r",
+      "world": "sd:sd_f9cb46b7:day2",
+      "executor": "reactive",
+      "runs": 2,
+      "args": ""
+    },
+    {
+      "label": "ad41feb2e_d2_r",
+      "world": "sd:sd_d41feb2e:day2",
+      "executor": "reactive",
+      "runs": 2,
+      "args": ""
     }
   ]
 }
