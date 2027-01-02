@@ -27,6 +27,7 @@ from oomwoo_localization.scan_odometry_node import ScanOdometryNode
 import pytest
 
 import rclpy
+from rclpy.qos import qos_profile_sensor_data
 
 from sensor_msgs.msg import LaserScan
 
@@ -179,6 +180,18 @@ def node():
     yield n
     n.destroy_node()
     rclpy.shutdown()
+
+
+def test_it_hears_drivers_that_send_best_effort(node):
+    pub = node.create_publisher(Odometry, 'wheel_odom', qos_profile_sensor_data)
+    heard = []
+    node.odometry.on_wheels = lambda *a: heard.append(a)
+    for _ in range(100):
+        pub.publish(Odometry())
+        rclpy.spin_once(node, timeout_sec=0.05)
+        if heard:
+            break
+    assert heard
 
 
 def test_the_node(node):
