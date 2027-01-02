@@ -84,6 +84,8 @@ DEFAULTS = {
     'resume_battery': 0.80,       # go back to an interrupted job above this
     'max_tries': 3,               # to get home, before giving up
     'retry_s': 5.0,               # between two goals that Nav2 could not reach
+    'stuck_s': 12.0,              # so long on one spot on the way home: back out
+    'back_m': 0.20,
     'planner_timeout_s': 15.0,
     'return_timeout_s': 300.0,
     'dock_timeout_s': 180.0,
@@ -120,7 +122,10 @@ class DockCycle(Node):
         self.home_t = None            # when it was last sent home while in the dock
         self.goal = None              # Nav2's handle
         self.goal_due = None          # when to send the next one
-        self.left = None              # where LEAVING began, for the odometry
+        self.nav_end = None           # done when Nav2 has let go of the robot
+        self.still = None             # (x, y) and since when the robot is there
+        self.backed = 0               # times it had to back out in this try
+        self.left = None              # where LEAVING or BACKING began, by odometry
         self.goal_seq = 0             # answers to older goals are ignored
         self.status = None
         self.tf_buffer = Buffer()
@@ -224,7 +229,7 @@ class DockCycle(Node):
             self._enter('DOCKED')               # it did not get out
         elif self.state == 'DOCKED':
             self.home_t = self.get_clock().now()       # if it still is there
-        elif self.state not in ('RETURNING', 'DOCKING') and self.after != 'home':
+        elif self.state not in ('RETURNING', 'BACKING', 'DOCKING') and self.after != 'home':
             self._go_home('DOCK_REQUESTED')
         return self._answer(response, True, 'going to the dock, or there')
 
@@ -246,7 +251,8 @@ class DockCycle(Node):
     def _enter(self, state, reason='', after=None) -> None:
         if state != self.state:
             self.get_logger().info('%s -> %s %s' % (self.state, state, reason))
-        self.state, self.reason, self.after, self.left = state, reason, after, None
+        self.state, self.reason, self.after = state, reason, after
+        self.left = self.still = None
         self.entered = self.get_clock().now()
 
     def _for(self) -> float:
@@ -267,7 +273,7 @@ class DockCycle(Node):
             self.goal = None
         if self.state == 'DOCKING':
             self.enable_pub.publish(Bool(data=False))
-        if self.state == 'LEAVING':
+        if self.state in ('LEAVING', 'BACKING'):
             self.cmd_pub.publish(Twist())
 
     def _halt(self, command, after, reason) -> None:
@@ -277,7 +283,7 @@ class DockCycle(Node):
         self._enter('PAUSING', reason, after)
 
     def _go_home(self, reason) -> None:
-        self.tries = 0
+        self.tries = self.backed = 0
         self._halt('pause', 'home', reason)
 
     def _return(self, reason, wait=0.0) -> None:
@@ -290,7 +296,7 @@ class DockCycle(Node):
 
     def _try_again(self, problem) -> None:
         self._let_go()
-        self.tries += 1
+        self.tries, self.backed = self.tries + 1, 0
         self.get_logger().warn(
             '%s, try %d of %d' % (problem, self.tries, self._p('max_tries')))
         if self.tries < self._p('max_tries'):
@@ -330,8 +336,8 @@ class DockCycle(Node):
         elif not handle.accepted:
             self._try_again('DOCK_UNREACHABLE')
         else:
-            self.goal = handle
-            handle.get_result_async().add_done_callback(
+            self.goal, self.nav_end = handle, handle.get_result_async()
+            self.nav_end.add_done_callback(
                 lambda future: self._on_arrival(future.result().status, seq))
 
     def _on_arrival(self, status, seq) -> None:
@@ -393,8 +399,51 @@ class DockCycle(Node):
             if self.get_clock().now() >= self.goal_due and self.nav.server_is_ready():
                 self.goal_due = None
                 self._send_goal()
+        elif self._stuck():
+            self._back_out()
         if self._for() > self._p('return_timeout_s'):
             self._try_again('DOCK_UNREACHABLE')
+
+    def _stuck(self) -> bool:
+        pose, now = self._pose(), self.get_clock().now()
+        if pose is None:
+            return False
+        if self.still is None or math.dist(pose[:2], self.still[0]) > 0.05:
+            self.still = pose[:2], now
+        return self._since(self.still[1]) > self._p('stuck_s')
+
+    def _back_out(self) -> None:
+        """
+        Free a robot that is wedged between furniture.
+
+        Nav2 would push on, and its own recoveries do not move a robot that
+        touches something.
+        """
+        if self.backed == 3:
+            self._try_again('DOCK_UNREACHABLE')
+            return
+        self.backed += 1
+        self._let_go()
+        self._enter('BACKING', self.reason)
+
+    def _backing(self) -> None:
+        back, speed = self._p('back_m'), self._p('leave_speed')
+        if self.nav_end is not None and not self.nav_end.done() and self._for() < 2.0:
+            return                                  # Nav2 is still stopping
+        twist = Twist()
+        if self._way() < back and self._for() < 2.0 + 2.0 * back / speed:
+            twist.linear.x = -speed
+        self.cmd_pub.publish(twist)
+        if not twist.linear.x:
+            self._return(self.reason)
+
+    def _way(self) -> float:
+        """Return how far the robot has come in this state, by the odometry."""
+        pose = self._pose('odom_frame')
+        if pose is None:
+            return 0.0
+        self.left = self.left or pose
+        return math.dist(pose[:2], self.left[:2])
 
     def _docking(self) -> None:
         if self.drive_state == 'DONE':
@@ -422,10 +471,7 @@ class DockCycle(Node):
 
     def _leaving(self) -> None:
         """Drive straight out; the odometry measures it, as AMCL can be wrong in the bay."""
-        pose, way = self._pose('odom_frame'), 0.0
-        if pose is not None:
-            self.left = self.left or pose
-            way = math.hypot(pose[0] - self.left[0], pose[1] - self.left[1])
+        way = self._way()
         out, speed = self._p('seat_m') + self._p('leave_m'), self._p('leave_speed')
         twist = Twist()
         twist.linear.x = speed if way < out else 0.0
@@ -453,8 +499,9 @@ def cycle_status(cycle) -> dict:
     As long as this node has nothing to do with it, the planner's status is the
     robot's. returning, docking, docked, undocking and error come from here.
     """
-    state = {'RETURNING': 'returning', 'DOCKING': 'docking', 'DOCKED': 'docked',
-             'LEAVING': 'undocking', 'ERROR': 'error'}.get(cycle.state)
+    state = {'RETURNING': 'returning', 'BACKING': 'returning', 'DOCKING': 'docking',
+             'DOCKED': 'docked', 'LEAVING': 'undocking',
+             'ERROR': 'error'}.get(cycle.state)
     if state is None or state != 'error' and cycle.job['state'] in BUSY:
         return cycle.job
     reason = cycle.reason

@@ -46,7 +46,8 @@ LATCHED = QoSProfile(depth=1, durability=QoSDurabilityPolicy.TRANSIENT_LOCAL)
 # the dock's mouth is at the origin and its bay opens towards -x
 DOCKED, FLOOR = (0.05, 0.0, math.pi), (-3.0, 1.0, 0.0)
 FAST = {'dock_x': 0.0, 'dock_y': 0.0, 'dock_yaw_deg': 0.0, 'retry_s': 0.2,
-        'charge_timeout_s': 1.0, 'leave_speed': 0.5, 'planner_timeout_s': 3.0}
+        'charge_timeout_s': 1.0, 'leave_speed': 0.5, 'planner_timeout_s': 3.0,
+        'stuck_s': 0.8}
 
 
 class World(Node):
@@ -63,6 +64,7 @@ class World(Node):
         self.level = 0.9
         self.contact = True         # the dock has power
         self.blocked = False        # Nav2 can't reach the dock
+        self.wedged = 0.0           # Nav2 pushes on until somebody backs out so far
         self.visible = True         # dock_drive finds the dock
         self.hangs = False          # Nav2 never lets go of the planner's goal
         self.astray = 0.0           # the pose on the map is so far off
@@ -116,7 +118,7 @@ class World(Node):
         self.goals += 1
         self.nav_runs = True
         end = time.time() + 0.4
-        while time.time() < end and not handle.is_cancel_requested:
+        while (time.time() < end or self.wedged > 0.0) and not handle.is_cancel_requested:
             tick = Future()
             self.after(0.02, lambda: tick.set_result(None))
             await tick
@@ -161,6 +163,7 @@ class World(Node):
         if self.stuck:
             self.turned += step
         elif self.speed:
+            self.wedged += min(0.02 * self.speed, 0.0)
             x += step
             self.pose = (x, y, yaw)
         for parent, child, pose in (('odom', 'base_footprint', (x + self.turned, y, yaw)),
@@ -315,6 +318,18 @@ def test_it_tries_again_and_says_when_it_gives_up(bench):
     assert b.call('dock') and b.reach('undocking', 'NO_CHARGE')
     b.world.contact = True
     assert b.reach('docked')
+
+
+def test_it_backs_out_when_it_is_wedged(bench):
+    b = bench(FLOOR, max_tries=1)
+    b.world.wedged = 0.15
+    assert b.call('dock') and b.reach('docked')
+    assert b.world.goals == 2 and not b.call('pause')
+    assert {s['state'] for s in b.states} <= {'waiting', 'returning', 'docking', 'docked'}
+    b.world.pose, b.world.wedged = FLOOR, 99.0      # and it gives up some time
+    assert b.wait(lambda: b.states[-1]['state'] == 'waiting')
+    assert b.call('dock') and b.reach('error', 'DOCK_UNREACHABLE')
+    assert 0.55 < FLOOR[0] - b.world.pose[0] < 1.0      # three times 0.2 m
 
 
 def test_commands_on_the_way(bench):
