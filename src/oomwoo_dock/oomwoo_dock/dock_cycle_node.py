@@ -142,9 +142,11 @@ class DockCycle(Node):
         self.asked_t = None           # when it was asked last
         self.settled_t = None         # when TF shows the pose that AMCL was told
         self.seek = False             # Nav2 did not get it to the dock: look for it
+        self.search_due = False       # once Nav2 has let go of the robot
         self.dock = (self._p('dock_x'), self._p('dock_y'),
                      math.radians(self._p('dock_yaw_deg')))
         self.goal = None              # Nav2's handle
+        self.nav_end = None           # done when Nav2 has let go of the robot
         self.goal_due = None          # when to send the next one
         self.left = None              # where LEAVING began, for the odometry
         self.goal_seq = 0             # answers to older goals are ignored
@@ -367,9 +369,8 @@ class DockCycle(Node):
         elif self.unsure or self._late():
             self._enter('LOST', reason)
         elif self.lost or self.seek:
-            self.search_state = None
-            self.search_pub.publish(Bool(data=True))
             self._enter('SEARCHING', reason)
+            self.search_due = True
         else:
             self._enter('RETURNING', reason)
             self.goal_due = self.get_clock().now() + rclpy.duration.Duration(seconds=wait)
@@ -459,8 +460,8 @@ class DockCycle(Node):
         elif not handle.accepted:
             self._try_again('DOCK_UNREACHABLE')
         else:
-            self.goal = handle
-            handle.get_result_async().add_done_callback(
+            self.goal, self.nav_end = handle, handle.get_result_async()
+            self.nav_end.add_done_callback(
                 lambda future: self._on_arrival(future.result().status, seq))
 
     def _on_arrival(self, status, seq) -> None:
@@ -544,7 +545,12 @@ class DockCycle(Node):
                 self._return(self.reason)
 
     def _searching(self) -> None:
-        if self.search_state == 'FOUND':
+        if self.search_due:
+            # Nav2 drives on for a moment after its goal was cancelled
+            if self.nav_end is None or self.nav_end.done() or self._for() > 2.0:
+                self.search_due, self.search_state = False, None
+                self.search_pub.publish(Bool(data=True))
+        elif self.search_state == 'FOUND':
             self._dock()
         elif self.search_state == 'NOTHING' or self._for() > self._p('search_timeout_s'):
             self._let_go()

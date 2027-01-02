@@ -64,6 +64,7 @@ class World(Node):
         self.level = 0.9
         self.contact = True         # the dock has power
         self.blocked = False        # Nav2 can't reach the dock
+        self.wedged = False         # Nav2 pushes on until its goal is cancelled
         self.visible = True         # dock_drive finds the dock
         self.hangs = False          # Nav2 never lets go of the planner's goal
         self.dock = DOCKED          # the robot's pose in it
@@ -138,7 +139,7 @@ class World(Node):
         self.goals += 1
         self.nav_runs = True
         end = time.time() + 0.4
-        while time.time() < end and not handle.is_cancel_requested:
+        while (time.time() < end or self.wedged) and not handle.is_cancel_requested:
             tick = Future()
             self.after(0.02, lambda: tick.set_result(None))
             await tick
@@ -468,6 +469,13 @@ def test_a_dock_that_was_moved_is_found_and_remembered(bench):
     b.world.pose = FLOOR
     assert b.call('dock') and b.reach('docked', '')
     assert b.world.goals == 4 and b.world.searches == 1
+
+
+def test_the_search_waits_until_nav2_has_let_go(bench):
+    b = bench(FLOOR, max_tries=1, return_timeout_s=1.0)
+    b.world.wedged = True
+    assert b.call('dock') and b.reach('docked')
+    assert b.world.goals == 2 and b.world.searches == 1
 
 
 def test_commands_on_the_way(bench):
