@@ -234,7 +234,9 @@ global_costmap:
       global_frame: map
       robot_base_frame: base_link
       transform_tolerance: 5.0
-      robot_radius: 0.1745
+      # Not the body's radius (0.1745), but the hard limit of the inflation layer
+      # below: no way is planned with the robot's CENTRE nearer to an obstacle.
+      robot_radius: 0.10
       resolution: 0.05
       track_unknown_space: true
       plugins: ["static_layer", "obstacle_layer", "voxel_layer", "inflation_layer"]
@@ -278,22 +280,15 @@ global_costmap:
         transform_tolerance: 5.0
       inflation_layer:
         plugin: "nav2_costmap_2d::InflationLayer"
-        # DELIBERATELY SUB-INSCRIBED and contact-tolerant. inflation_radius
-        # 0.10 is BELOW the 0.1745 inscribed radius, so there is no proper soft
-        # cost gradient (that would need inflation_radius >= inscribed) — the
-        # planner routes the robot's centre to within 0.10 m of obstacles, i.e.
-        # the body edge grazes/slightly overlaps the inflated obstacle. For a
-        # bumper-equipped vacuum that contact is acceptable and is exactly the
-        # "touch things" intent. It is unconventional for Nav2, chosen ONLY
-        # because it measured best here: 0.02 leaves the controller unable to
-        # find trajectories (it stalls/wedges); >= 0.175 (at/above inscribed,
-        # the textbook value) seals the ~0.4 m under-furniture leg gaps shut;
-        # 0.10 threads them. cost_scaling is moot below inscribed. Trade-off:
-        # more physical contact/wedging, which the wedge-recovery path handles
-        # imperfectly (see PROVENANCE living_room). Raise to >= 0.175 for a
-        # conventional, contact-averse config at the cost of the tight gaps.
-        inflation_radius: 0.10
-        cost_scaling_factor: 10.0
+        # Contact-tolerant, but not fond of it. Under 0.10 m (robot_radius above)
+        # Nav2 finds no way. From 0.175 m on, the body's radius, the ~0.4 m gaps
+        # between furniture legs would be shut. In between a cell is passable, but
+        # costs about four times as much as open floor, so Nav2 threads a gap or
+        # grazes a corner only when the way round is much longer.
+        # That needs inflation_radius >= robot_radius: with the body's radius up
+        # there, every passable cell cost the same, and most ways grazed something.
+        inflation_radius: 0.25
+        cost_scaling_factor: 3.0
       always_send_full_costmap: true
 
 map_server:
