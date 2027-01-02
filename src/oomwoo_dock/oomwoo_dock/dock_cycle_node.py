@@ -117,7 +117,7 @@ class DockCycle(Node):
         self.drive_state = None       # dock_drive's last word in this attempt
         self.done_t = None            # when it said that the robot is in
         self.charged_t = None         # when it was last seen charging
-        self.asked_t = None           # when it was last sent home while in the dock
+        self.home_t = None           # when it was last sent home while in the dock
         self.goal = None              # Nav2's handle
         self.goal_due = None          # when to send the next one
         self.left = None              # where LEAVING began, for the odometry
@@ -223,7 +223,7 @@ class DockCycle(Node):
         if self.state == 'ERROR' and self._charging():
             self._enter('DOCKED')               # it did not get out
         elif self.state == 'DOCKED':
-            self.asked_t = self.get_clock().now()       # if it still is there
+            self.home_t = self.get_clock().now()       # if it still is there
         elif self.state not in ('RETURNING', 'DOCKING') and self.after != 'home':
             self._go_home('DOCK_REQUESTED')
         return self._answer(response, True, 'going to the dock, or there')
@@ -412,8 +412,8 @@ class DockCycle(Node):
             if self._since(self.charged_t) > self._p('charge_timeout_s'):
                 if self.go_on:
                     self._try_again('NO_CHARGE')
-                elif self.asked_t is not None and self._since(self.asked_t) < self._for() \
-                        and (self.asked_t - self.charged_t).nanoseconds > -2e9:
+                elif self.home_t is not None and self._since(self.home_t) < self._for() \
+                        and (self.home_t - self.charged_t).nanoseconds > -2e9:
                     self._go_home('DOCK_REQUESTED')     # taken out, and sent home
                 else:
                     self._enter('IDLE')
