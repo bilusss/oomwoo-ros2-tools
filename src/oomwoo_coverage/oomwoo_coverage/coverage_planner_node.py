@@ -41,7 +41,7 @@ sim pass certifies the sweep + the harness loop, not a standalone estimator.
 """
 
 import math
-from typing import List, Optional
+from typing import List, Optional, Tuple
 
 from geometry_msgs.msg import PoseStamped, PoseWithCovarianceStamped, Twist
 
@@ -194,6 +194,9 @@ class CoveragePlanner(Node):
         self.gapfill_passes = 0
         self.declare_parameter('max_gapfill', 3)
         self.max_gapfill = self.get_parameter('max_gapfill').value
+        # a place is worth a trip in a gap-fill pass if the brush cleans this much
+        self.declare_parameter('gapfill_min_area', 0.03)     # m2
+        self.gapfill_min_area = self.get_parameter('gapfill_min_area').value
         # Wedge escape: when Nav2 gives up on several waypoints in a row the
         # robot is usually stuck in a pocket the inflated costmap paints lethal
         # (e.g. between furniture legs) — spin/backup recoveries refuse to move
@@ -366,11 +369,43 @@ class CoveragePlanner(Node):
     def _skip_waypoint(self, idx) -> bool:
         """Skip a waypoint that's already clean or inside a no-go pocket."""
         pose = self.cached_poses[idx]
-        if self._covered_at(pose):
-            return True
         if self._in_wedge_zone(pose):
             return True
-        return False
+        if self.gapfill_passes:
+            return not self._worth_a_trip(pose)
+        return self._covered_at(pose)
+
+    def _left_to_clean(self):
+        """Return (not yet cleaned, reachable) as masks, None before the first report."""
+        if self.covered_grid is None or self.free_mask is None:
+            return None
+        cov = self.covered_grid >= 100
+        if cov.shape != self.free_mask.shape:
+            return None
+        # same reachability invariant as the main sweep: only target cells in
+        # the robot's connected component, never disconnected free islands
+        base = getattr(self, 'reachable_mask', None)
+        if base is None or base.shape != self.free_mask.shape:
+            base = self.free_mask
+        return base & ~cov, base
+
+    def _fill_limits(self):
+        """Return the brush's radius and the least gain of a gap-fill target, in cells."""
+        res = self.map_msg.info.resolution
+        return (max(1, int(round(self.cleaning_radius / res))),
+                max(1, int(round(self.gapfill_min_area / res ** 2))))
+
+    def _worth_a_trip(self, pose) -> bool:
+        """Return False if the way here has cleaned what a gap-fill target was for."""
+        masks = self._left_to_clean()
+        if masks is None:
+            return True
+        info = self.map_msg.info
+        r, least = self._fill_limits()
+        cx = int((pose.pose.position.x - info.origin.position.x) / info.resolution)
+        cy = int((pose.pose.position.y - info.origin.position.y) / info.resolution)
+        part = np.pad(masks[0], r)[cy:cy + 2 * r + 1, cx:cx + 2 * r + 1]
+        return int((part & _disk(r)).sum()) >= least
 
     def _covered_at(self, pose) -> bool:
         """Return True when the disk around this waypoint is already mostly clean."""
@@ -690,38 +725,28 @@ class CoveragePlanner(Node):
 
     def _gapfill_waypoints(self):
         """
-        Return waypoints at the still-uncovered drivable cells.
+        Return the places from which the brush cleans the most of what is left.
 
         Nearest-neighbour ordered from the robot so the fill path is short.
         """
-        if self.covered_grid is None or self.free_mask is None:
+        masks = self._left_to_clean()
+        if masks is None:
             return []
+        left, base = masks
         info = self.map_msg.info
         res = info.resolution
-        cov = self.covered_grid >= 100
-        if cov.shape != self.free_mask.shape:
-            return []
-        # same reachability invariant as the main sweep: only target cells in
-        # the robot's connected component, never disconnected free islands
-        base = getattr(self, 'reachable_mask', None)
-        if base is None or base.shape != self.free_mask.shape:
-            base = self.free_mask
-        uncovered = base & ~cov                    # reachable but not cleaned
-        ys, xs = np.where(uncovered)
-        if ys.size == 0:
-            return []
-        # subsample to ~0.3 m so we don't over-visit a cluster
-        keep = ((ys % 6 == 0) & (xs % 6 == 0))
-        ys, xs = ys[keep], xs[keep]
-        if ys.size == 0:
-            return []
-        pts = [(ox_i, oy_i) for ox_i, oy_i in zip(xs.tolist(), ys.tolist())]
+        r, least = self._fill_limits()
+        yy, xx = (np.arange(n) * res + o + 0.5 * res for n, o in zip(
+            base.shape, (info.origin.position.y, info.origin.position.x)))
+        for zx, zy, zr in self.wedge_zones:        # not into a known wedge pocket
+            base = base & ((xx - zx) ** 2 + (yy[:, None] - zy) ** 2 > zr * zr)
+        pts = [(x, y) for y, x in _fill_targets(left, base, r, least)]
         # nearest-neighbour order from the robot's current cell
         rcx = int((self.robot_xy[0] - info.origin.position.x) / res)
         rcy = int((self.robot_xy[1] - info.origin.position.y) / res)
         order, cur = [], (rcx, rcy)
         remaining = pts[:]
-        while remaining and len(order) < 60:
+        while remaining:
             j = min(range(len(remaining)),
                     key=lambda k: (remaining[k][0] - cur[0]) ** 2
                     + (remaining[k][1] - cur[1]) ** 2)
@@ -731,9 +756,6 @@ class CoveragePlanner(Node):
         for (cx, cy) in order:
             wx = info.origin.position.x + (cx + 0.5) * res
             wy = info.origin.position.y + (cy + 0.5) * res
-            # never re-target a known wedge pocket in gap-fill either
-            if _pt_in_zones(wx, wy, self.wedge_zones):
-                continue
             p = PoseStamped()
             p.header.frame_id = self.global_frame
             p.pose.position.x = wx
@@ -1210,6 +1232,49 @@ def _dilate_disk(mask: np.ndarray, r_cells: float) -> np.ndarray:
             out[max(dy, 0):h + min(dy, 0), max(dx, 0):w + min(dx, 0)] |= \
                 mask[max(-dy, 0):h + min(-dy, 0), max(-dx, 0):w + min(-dx, 0)]
     return out
+
+
+def _disk(r: int) -> np.ndarray:
+    """Return the (2r+1)-square mask of a disk of radius r cells."""
+    yy, xx = np.ogrid[-r:r + 1, -r:r + 1]
+    return yy * yy + xx * xx <= r * r
+
+
+def _brush_gain(left: np.ndarray, r: int) -> np.ndarray:
+    """Count, for every cell, the True cells of left within r cells of it."""
+    h, w = left.shape
+    pad = np.pad(left, r).astype(np.int32)
+    gain = np.zeros((h, w), dtype=np.int32)
+    for dy, dx in np.argwhere(_disk(r)):
+        gain += pad[dy:dy + h, dx:dx + w]
+    return gain
+
+
+def _fill_targets(left: np.ndarray, base: np.ndarray, r: int, least: int,
+                  most: int = 60) -> List[Tuple[int, int]]:
+    """
+    Choose the cells (row, col) of base from which a brush of radius r cleans most.
+
+    The best one first, then the best for what is left after it, and so on, as
+    long as one of them cleans at least that many cells.
+    """
+    left = left.copy()
+    gain = _brush_gain(left, r) * base
+    targets = []
+    while len(targets) < most and gain.size and gain.max() >= least:
+        y, x = (int(v) for v in np.unravel_index(int(gain.argmax()), gain.shape))
+        targets.append((y, x))
+        # The brush takes this much here. That changes the gain within 2r, and
+        # the gain there depends on the cells within 3r.
+        y0, x0 = max(y - 3 * r, 0), max(x - 3 * r, 0)
+        part = left[y0:y + 3 * r + 1, x0:x + 3 * r + 1]
+        h, w = part.shape
+        yy, xx = np.ogrid[y0 - y:y0 - y + h, x0 - x:x0 - x + w]
+        part[yy * yy + xx * xx <= r * r] = False
+        near = (abs(yy) <= 2 * r) & (abs(xx) <= 2 * r)
+        new = _brush_gain(part, r) * base[y0:y0 + h, x0:x0 + w]
+        gain[y0:y0 + h, x0:x0 + w][near] = new[near]
+    return targets
 
 
 def _pt_in_zones(x: float, y: float, zones) -> bool:

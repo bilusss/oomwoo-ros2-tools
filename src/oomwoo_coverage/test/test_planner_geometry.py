@@ -13,6 +13,7 @@
 # limitations under the License.
 """Unit tests for the boustrophedon planner's grid helpers and reactive tick."""
 
+import math
 from types import SimpleNamespace
 
 import numpy as np
@@ -21,12 +22,14 @@ from oomwoo_coverage.coverage_planner_node import (
     _contiguous_runs,
     _decompose_cells,
     _dilate,
+    _fill_targets,
     _flood_fill,
     _free_mask,
     _nearest_true,
     _peel_off_zone,
     _pt_in_zones,
     _rejection_warning_due,
+    CoveragePlanner,
     DEFAULT_TICK_HZ,
     tick_rate_hz,
 )
@@ -301,3 +304,75 @@ def test_rejection_warning_waits_out_a_normal_bring_up():
     assert _rejection_warning_due(15.0, None)
     assert not _rejection_warning_due(80.0, 59.0)
     assert _rejection_warning_due(80.0, 60.0)
+
+
+def _cleans(y, x, r, shape):
+    yy, xx = np.ogrid[:shape[0], :shape[1]]
+    return (yy - y) ** 2 + (xx - x) ** 2 <= r * r
+
+
+def test_fill_targets_take_the_best_place_first():
+    rng = np.random.default_rng(1)
+    for _ in range(20):
+        base = rng.random((30, 41)) < 0.7
+        left = base & (rng.random(base.shape) < 0.2)
+        targets = _fill_targets(left, base, 4, 6)
+        now = left.copy()
+        for target in targets + [None]:            # by brute force
+            best = max((int((now & _cleans(y, x, 4, now.shape)).sum()), y, x)
+                       for y, x in np.argwhere(base))[0]
+            if target is None:
+                assert best < 6
+                break
+            mine = _cleans(*target, 4, now.shape)
+            assert base[target] and int((now & mine).sum()) == best >= 6
+            now &= ~mine
+
+
+def test_fill_targets_see_a_strip_and_leave_crumbs():
+    base = np.ones((40, 60), dtype=bool)
+    left = np.zeros_like(base)
+    left[10:12, 20:40] = True                      # 10 cm wide, a metre long
+    left[30, 50:53] = True
+    targets = _fill_targets(left, base, 4, 12)
+    for y, x in targets:
+        left &= ~_cleans(y, x, 4, left.shape)
+    assert 2 <= len(targets) <= 3
+    assert left[10:12].sum() < 12 and left[30].sum() == 3
+
+
+def _fill_stub(**over):
+    """Hold a planner in its gap-fill pass on a 2 x 3 m map, all of it reachable."""
+    covered = np.full((40, 60), 100, dtype=np.int16)
+    covered[10:12, 20:40] = 0
+    stub = SimpleNamespace(
+        map_msg=SimpleNamespace(info=SimpleNamespace(
+            resolution=0.05, origin=SimpleNamespace(position=SimpleNamespace(x=-1.0, y=0.0)))),
+        free_mask=np.ones(covered.shape, dtype=bool), covered_grid=covered,
+        cleaning_radius=0.20, gapfill_min_area=0.03, gapfill_passes=1, wedge_zones=[],
+        robot_xy=(0.0, 0.0), global_frame='map')
+    vars(stub).update(over)
+    for name in ('_left_to_clean', '_fill_limits', '_worth_a_trip', '_in_wedge_zone',
+                 '_covered_at', '_skip_waypoint', '_gapfill_waypoints'):
+        setattr(stub, name, getattr(CoveragePlanner, name).__get__(stub))
+    stub.cached_poses = stub._gapfill_waypoints()
+    return stub
+
+
+def test_gapfill_goes_to_a_strip_in_clean_surroundings():
+    stub = _fill_stub()
+    assert 2 <= len(stub.cached_poses) <= 3
+    for pose in stub.cached_poses:
+        at = pose.pose.position                    # the strip: x 0 to 1, y 0.5 to 0.6
+        assert -0.2 <= at.x <= 1.2 and 0.3 <= at.y <= 0.8
+        assert stub._covered_at(pose)              # the rule of the sweep would skip it
+    assert not stub._skip_waypoint(0)
+    stub.covered_grid[:, :] = 100                  # cleaned on the way
+    assert stub._skip_waypoint(0)
+
+
+def test_gapfill_stays_out_of_a_wedge_pocket():
+    stub = _fill_stub(wedge_zones=[(0.0, 0.55, 0.45)])
+    assert stub.cached_poses
+    assert all(math.hypot(p.pose.position.x, p.pose.position.y - 0.55) > 0.45
+               for p in stub.cached_poses)
