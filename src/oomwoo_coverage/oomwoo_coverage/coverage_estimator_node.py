@@ -25,10 +25,12 @@ disk along the TF pose, so it runs in the sim and on the robot.
   looks up    TF global_frame -> robot_base_frame
   publishes   ~/covered_grid   nav_msgs/OccupancyGrid  (latched; 100 = covered)
   publishes   ~/ratio          std_msgs/Float32
+  service     ~/reset          std_srvs/Trigger        (forget the covered floor)
 
 The floor that counts is the coverage_meter's, given the same radii, so
 coverage_target means the same with either. The estimate is only as good as the
-localization. Run one per cleaning job: covered floor is never forgotten.
+localization. Covered floor is only forgotten on ~/reset, which coverage_planner
+calls before the next job.
 """
 
 from array import array
@@ -46,6 +48,8 @@ from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
 
 from std_msgs.msg import Bool, Float32
+
+from std_srvs.srv import Trigger
 
 from tf2_ros import Buffer, TransformException, TransformListener
 
@@ -160,6 +164,7 @@ class CoverageEstimator(Node):
         self.covered_pub = self.create_publisher(
             OccupancyGrid, '~/covered_grid', latched_qos())
         self.ratio_pub = self.create_publisher(Float32, '~/ratio', 10)
+        self.create_service(Trigger, '~/reset', self._on_reset)
         self.create_timer(SWEEP_PERIOD_S, self._sweep)
         self.create_timer(PUBLISH_PERIOD_S, self._publish)
         self.get_logger().info('coverage_estimator up; waiting for the map')
@@ -188,6 +193,14 @@ class CoverageEstimator(Node):
             self.get_logger().info(
                 f'cleaning {"started" if self.active else "stopped"}, '
                 f'{self.belief.ratio():.1%} covered')
+
+    def _on_reset(self, _request, response):
+        if self.belief is not None:
+            self.belief.covered[:] = False
+            self.belief.lift()
+        self._publish()     # before the answer: the latched grid must not be the old one
+        response.success = True
+        return response
 
     def _sweep(self) -> None:
         if self.belief is None or not self.active:
