@@ -1,14 +1,10 @@
 {
-  "name": "cycle2",
+  "name": "whole1",
   "kit_ref": "m11",
   "arms": [
     {
       "inst": "1",
-      "ref": "48c56e61bc84d699aa09528f8199c4a2c04f9278"
-    },
-    {
-      "inst": "2",
-      "ref": "8f86fbe91a844aa3672c96417dad7c9af9594783"
+      "ref": "682edd8e2710c3f63812580cbd5ec615e7cb72ad"
     }
   ],
   "cases": [
@@ -18,7 +14,7 @@
       "executor": "reactive",
       "runs": 1,
       "script": "gh_dock_run.sh",
-      "args": "battery_charge_w:=120.0"
+      "args": "battery_charge_w:=120.0 tactile:=true tactile_disc:=0.0 odom_source:=scan_odometry coverage_source:=coverage_estimator"
     },
     {
       "label": "ad41feb2e_r",
@@ -26,7 +22,7 @@
       "executor": "reactive",
       "runs": 1,
       "script": "gh_dock_run.sh",
-      "args": "battery_charge_w:=120.0"
+      "args": "battery_charge_w:=120.0 tactile:=true tactile_disc:=0.0 odom_source:=scan_odometry coverage_source:=coverage_estimator"
     },
     {
       "label": "a4622525a_r",
@@ -34,7 +30,7 @@
       "executor": "reactive",
       "runs": 1,
       "script": "gh_dock_run.sh",
-      "args": "battery_charge_w:=120.0"
+      "args": "battery_charge_w:=120.0 tactile:=true tactile_disc:=0.0 odom_source:=scan_odometry coverage_source:=coverage_estimator"
     },
     {
       "label": "a01e6ff14_r",
@@ -42,7 +38,7 @@
       "executor": "reactive",
       "runs": 1,
       "script": "gh_dock_run.sh",
-      "args": "battery_charge_w:=120.0"
+      "args": "battery_charge_w:=120.0 tactile:=true tactile_disc:=0.0 odom_source:=scan_odometry coverage_source:=coverage_estimator"
     },
     {
       "label": "ac75a7f14_r",
@@ -50,7 +46,7 @@
       "executor": "reactive",
       "runs": 1,
       "script": "gh_dock_run.sh",
-      "args": "battery_charge_w:=120.0"
+      "args": "battery_charge_w:=120.0 tactile:=true tactile_disc:=0.0 odom_source:=scan_odometry coverage_source:=coverage_estimator"
     },
     {
       "label": "a4a785828_r",
@@ -58,7 +54,7 @@
       "executor": "reactive",
       "runs": 3,
       "script": "gh_dock_run.sh",
-      "args": "battery_charge_w:=120.0"
+      "args": "battery_charge_w:=120.0 tactile:=true tactile_disc:=0.0 odom_source:=scan_odometry coverage_source:=coverage_estimator"
     },
     {
       "label": "a9f259b03_r",
@@ -66,7 +62,7 @@
       "executor": "reactive",
       "runs": 1,
       "script": "gh_dock_run.sh",
-      "args": "battery_charge_w:=120.0"
+      "args": "battery_charge_w:=120.0 tactile:=true tactile_disc:=0.0 odom_source:=scan_odometry coverage_source:=coverage_estimator"
     },
     {
       "label": "a43f2fe58_r",
@@ -74,7 +70,7 @@
       "executor": "reactive",
       "runs": 3,
       "script": "gh_dock_run.sh",
-      "args": "battery_charge_w:=120.0"
+      "args": "battery_charge_w:=120.0 tactile:=true tactile_disc:=0.0 odom_source:=scan_odometry coverage_source:=coverage_estimator"
     },
     {
       "label": "aac7ce973_r",
@@ -82,7 +78,7 @@
       "executor": "reactive",
       "runs": 1,
       "script": "gh_dock_run.sh",
-      "args": "battery_charge_w:=120.0"
+      "args": "battery_charge_w:=120.0 tactile:=true tactile_disc:=0.0 odom_source:=scan_odometry coverage_source:=coverage_estimator"
     },
     {
       "label": "af9cb46b7_r",
@@ -90,7 +86,15 @@
       "executor": "reactive",
       "runs": 3,
       "script": "gh_dock_run.sh",
-      "args": "battery_charge_w:=120.0"
+      "args": "battery_charge_w:=120.0 tactile:=true tactile_disc:=0.0 odom_source:=scan_odometry coverage_source:=coverage_estimator"
+    },
+    {
+      "label": "tr_reactive",
+      "world": "test_room",
+      "executor": "reactive",
+      "runs": 2,
+      "script": "gh_dock_run.sh",
+      "args": "battery_charge_w:=120.0 tactile:=true tactile_disc:=0.0 odom_source:=scan_odometry coverage_source:=coverage_estimator"
     }
   ]
 }
