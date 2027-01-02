@@ -1,84 +1,117 @@
 {
-  "name": "real2",
+  "name": "dock3",
   "kit_ref": "m11",
   "arms": [
     {
-      "inst": "3",
-      "ref": "de11375f13f24576eb5666dcc61c5b9aba22b250",
-      "args": "tactile:=true tactile_disc:=0.0 odom_source:=robot_wheels"
-    },
-    {
-      "inst": "4",
-      "ref": "3b1313a0e0847c82c633a0ea534a2d15f167c205",
-      "args": "tactile:=true tactile_disc:=0.0 odom_source:=ground_truth"
+      "inst": "1",
+      "ref": "7a9ce2a05c083f1e5c68217bc7072f45b2d0c3c6"
     }
   ],
   "cases": [
     {
-      "label": "a01e6ff14_r",
-      "world": "sd:sd_01e6ff14",
-      "executor": "reactive",
-      "runs": 1
-    },
-    {
-      "label": "a43f2fe58_r",
-      "world": "sd:sd_43f2fe58",
-      "executor": "reactive",
-      "runs": 1
-    },
-    {
-      "label": "a4622525a_r",
-      "world": "sd:sd_4622525a",
-      "executor": "reactive",
-      "runs": 1
-    },
-    {
-      "label": "a4a785828_r",
-      "world": "sd:sd_4a785828",
-      "executor": "reactive",
-      "runs": 1
-    },
-    {
       "label": "a9a72d277_r",
       "world": "sd:sd_9a72d277",
       "executor": "reactive",
-      "runs": 1
-    },
-    {
-      "label": "a9f259b03_r",
-      "world": "sd:sd_9f259b03",
-      "executor": "reactive",
-      "runs": 1
-    },
-    {
-      "label": "aac7ce973_r",
-      "world": "sd:sd_ac7ce973",
-      "executor": "reactive",
-      "runs": 1
-    },
-    {
-      "label": "ac75a7f14_r",
-      "world": "sd:sd_c75a7f14",
-      "executor": "reactive",
-      "runs": 1
+      "runs": 1,
+      "script": "gh_dock_run.sh",
+      "args": "battery_charge_w:=120.0"
     },
     {
       "label": "ad41feb2e_r",
       "world": "sd:sd_d41feb2e",
       "executor": "reactive",
-      "runs": 1
+      "runs": 1,
+      "script": "gh_dock_run.sh",
+      "args": "battery_charge_w:=120.0"
+    },
+    {
+      "label": "a4622525a_r",
+      "world": "sd:sd_4622525a",
+      "executor": "reactive",
+      "runs": 1,
+      "script": "gh_dock_run.sh",
+      "args": "battery_charge_w:=120.0"
+    },
+    {
+      "label": "a01e6ff14_r",
+      "world": "sd:sd_01e6ff14",
+      "executor": "reactive",
+      "runs": 1,
+      "script": "gh_dock_run.sh",
+      "args": "battery_charge_w:=120.0"
+    },
+    {
+      "label": "ac75a7f14_r",
+      "world": "sd:sd_c75a7f14",
+      "executor": "reactive",
+      "runs": 1,
+      "script": "gh_dock_run.sh",
+      "args": "battery_charge_w:=120.0"
+    },
+    {
+      "label": "a4a785828_r",
+      "world": "sd:sd_4a785828",
+      "executor": "reactive",
+      "runs": 1,
+      "script": "gh_dock_run.sh",
+      "args": "battery_charge_w:=120.0"
+    },
+    {
+      "label": "a9f259b03_r",
+      "world": "sd:sd_9f259b03",
+      "executor": "reactive",
+      "runs": 1,
+      "script": "gh_dock_run.sh",
+      "args": "battery_charge_w:=120.0"
+    },
+    {
+      "label": "a43f2fe58_r",
+      "world": "sd:sd_43f2fe58",
+      "executor": "reactive",
+      "runs": 1,
+      "script": "gh_dock_run.sh",
+      "args": "battery_charge_w:=120.0"
+    },
+    {
+      "label": "aac7ce973_r",
+      "world": "sd:sd_ac7ce973",
+      "executor": "reactive",
+      "runs": 1,
+      "script": "gh_dock_run.sh",
+      "args": "battery_charge_w:=120.0"
     },
     {
       "label": "af9cb46b7_r",
       "world": "sd:sd_f9cb46b7",
       "executor": "reactive",
-      "runs": 1
+      "runs": 1,
+      "script": "gh_dock_run.sh",
+      "args": "battery_charge_w:=120.0"
     },
     {
-      "label": "lr_reactive",
-      "world": "living_room",
+      "label": "tr_reactive",
+      "world": "test_room",
       "executor": "reactive",
-      "runs": 2
+      "runs": 2,
+      "script": "gh_dock_run.sh",
+      "args": "battery_charge_w:=120.0"
+    },
+    {
+      "label": "tr_nav2",
+      "world": "test_room",
+      "executor": "nav2",
+      "runs": 2,
+      "script": "gh_dock_run.sh",
+      "args": "battery_charge_w:=120.0"
+    },
+    {
+      "label": "tr_commands",
+      "world": "test_room",
+      "executor": "reactive",
+      "runs": 2,
+      "script": "gh_dock_run.sh",
+      "args": "battery_charge_w:=120.0",
+      "probe": "--commands 60:pause 75:start 120:dock 200:start 260:dock 275:start"
     }
   ]
 }
