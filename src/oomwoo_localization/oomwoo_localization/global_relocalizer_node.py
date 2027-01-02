@@ -204,8 +204,7 @@ class GlobalRelocalizer(Node):
     def _pose_msg(self, x, y, yaw, conf) -> PoseWithCovarianceStamped:
         msg = PoseWithCovarianceStamped()
         msg.header.frame_id = self.global_frame
-        # The robot was there when it took the scan. The match takes seconds, and
-        # AMCL adds the odometry since the stamp to an /initialpose.
+        # the robot was there when it took the scan, and the match takes a while
         msg.header.stamp = self._scan.header.stamp
         msg.pose.pose.position.x = float(x)
         msg.pose.pose.position.y = float(y)
