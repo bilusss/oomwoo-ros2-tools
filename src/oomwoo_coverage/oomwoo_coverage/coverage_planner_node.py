@@ -243,7 +243,10 @@ class CoveragePlanner(Node):
         # which removes the freeze — but a genuinely hard pocket the robot
         # can't physically escape can still plateau the run (living_room does).
         self.declare_parameter('wedge_avoid_radius', 0.45)   # m, no-go radius
-        self.declare_parameter('max_escapes', 25)            # per-run safety cap
+        # Per-run safety cap. Once it is spent, a robot that wedges stays wedged,
+        # so it must outlast a furnished home (25 was gone in 39 of 40 runs in
+        # ten 45-101 m2 flats) and only stop a robot that is caught in a loop.
+        self.declare_parameter('max_escapes', 100)
         self.wedge_avoid_radius = self.get_parameter('wedge_avoid_radius').value
         self.max_escapes = self.get_parameter('max_escapes').value
         self.wedge_zones = []        # [(x, y, r), ...] world-frame no-go pockets

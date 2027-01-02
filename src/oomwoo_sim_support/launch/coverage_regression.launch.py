@@ -85,6 +85,8 @@ def generate_launch_description() -> LaunchDescription:
         # reactive-executor tuning (only used when executor:=reactive)
         DeclareLaunchArgument('v_cruise', default_value='0.35'),
         DeclareLaunchArgument('min_transit_len', default_value='0.7'),
+        # escapes per run before the planner stops backing out (its default)
+        DeclareLaunchArgument('max_escapes', default_value='100'),
         # absolute path to a sim-only keepout mask YAML (see
         # docs/KEEP_OUT_SIM_OPTIN.md); empty = off. Nav2's costmaps get the
         # KeepoutFilter and the coverage planner gets the same mask, so the
@@ -148,6 +150,8 @@ def generate_launch_description() -> LaunchDescription:
                          LaunchConfiguration('v_cruise'), value_type=float),
                      'min_transit_len': ParameterValue(
                          LaunchConfiguration('min_transit_len'), value_type=float),
+                     'max_escapes': ParameterValue(
+                         LaunchConfiguration('max_escapes'), value_type=int),
                      'use_sim_time': True}],
         remappings=[('map', '/map'),
                     ('coverage_ratio', '/coverage_meter/ratio'),
