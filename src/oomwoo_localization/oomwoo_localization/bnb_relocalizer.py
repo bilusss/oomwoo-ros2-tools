@@ -29,10 +29,11 @@ Pipeline:
   match_bnb               branch-and-bound; provably same argmax, far less work
 """
 
-import heapq
 import math
 
 import numpy as np
+
+BATCH = 256      # blocks per numpy call: few enough to stay in the CPU's cache
 
 
 def _shift(a, dr, dc):
@@ -165,51 +166,58 @@ def match_bnb(prep, resolution, origin, scan_xy, thetas=None, exclude=None):
     """
     Branch-and-bound correlative match; same argmax as match_exhaustive.
 
-    Return dict: pose, score, n_beams. Depth-first with a best-first frontier;
-    prunes any node whose max-pooled upper bound cannot beat the best leaf.
+    Return dict: pose, score, n_beams. Depth-first over blocks of cells, all
+    headings together, highest max-pooled upper bound first; a block that cannot
+    beat the best leaf is dropped. Blocks are scored a BATCH at a time, so numpy
+    does the work and not the interpreter.
     exclude=(x, y, radius) skips leaves within radius of (x, y) -- run once
     normally, then again excluding the winner to get the runner-up cluster for
     a confidence margin.
     """
     if thetas is None:
         thetas = default_thetas(scan_xy, resolution)
-    pyramid, pad, levels = prep['pyramid'], prep['pad'], prep['levels']
-    h, w = prep['shape']
-    best_score = -1.0
-    best = None
-
-    def ub(level, gi, gj, drow, dcol):
-        return float(pyramid[level][gi + drow + pad, gj + dcol + pad].sum())
-
-    for th in thetas:
+    pad, levels, (h, w) = prep['pad'], prep['levels'], prep['shape']
+    row = prep['pyramid'][0].shape[1]
+    grids = [grid.ravel() for grid in prep['pyramid']]
+    # per heading: where each beam ends in such a grid for a robot in cell (0, 0)
+    ends = np.empty((len(thetas), scan_xy.shape[0]), dtype=np.int64)
+    for k, th in enumerate(thetas):
         drow, dcol = _offsets(scan_xy, th, resolution)
-        step = 1 << levels
-        frontier = []                        # max-heap via negated score
-        for gi in range(0, h, step):
-            for gj in range(0, w, step):
-                b = ub(levels, gi, gj, drow, dcol)
-                if b > best_score:
-                    heapq.heappush(frontier, (-b, levels, gi, gj))
-        while frontier:
-            nb, level, gi, gj = heapq.heappop(frontier)
-            if -nb <= best_score:
-                break                        # frontier is sorted; nothing better
+        ends[k] = (drow + pad) * row + dcol + pad
+    best = {'pose': None, 'score': -1.0, 'n_beams': int(scan_xy.shape[0])}
+
+    def search(level, k, gi, gj):
+        """Look for a better leaf in the blocks at (gi, gj) with heading k."""
+        if exclude is not None:             # not where all of the block is too near
+            x, y = _cell_to_world(gi, gj, resolution, origin)
+            side = ((1 << level) - 1) * resolution
+            dx = np.maximum(abs(x - exclude[0]), abs(x + side - exclude[0]))
+            dy = np.maximum(abs(y - exclude[1]), abs(y + side - exclude[1]))
+            far = np.hypot(dx, dy) >= exclude[2]
+            k, gi, gj = k[far], gi[far], gj[far]
+        cell = gi * row + gj
+        ub = np.empty(len(k))
+        for a in range(0, len(k), BATCH):
+            b = slice(a, a + BATCH)
+            ub[b] = grids[level][cell[b, None] + ends[k[b]]].sum(axis=1)
+        order = np.argsort(-ub)
+        for a in range(0, len(k), BATCH):
+            n = order[a:a + BATCH]
+            n = n[ub[n] > best['score']]
+            if not n.size:
+                return                      # sorted: nothing better is left
             if level == 0:
-                x, y = _cell_to_world(gi, gj, resolution, origin)
-                if exclude is not None and math.hypot(
-                        x - exclude[0], y - exclude[1]) < exclude[2]:
-                    continue                 # skip the winner's cluster
-                best_score = -nb
-                best = (x, y, th)
-                continue
-            child = level - 1
-            off = 1 << child
-            for dgi in (0, off):
-                for dgj in (0, off):
-                    ci, cj = gi + dgi, gj + dgj
-                    if ci >= h or cj >= w:
-                        continue
-                    b = ub(child, ci, cj, drow, dcol)
-                    if b > best_score:
-                        heapq.heappush(frontier, (-b, child, ci, cj))
-    return {'pose': best, 'score': best_score, 'n_beams': int(scan_xy.shape[0])}
+                x, y = _cell_to_world(int(gi[n[0]]), int(gj[n[0]]), resolution, origin)
+                best.update(pose=(x, y, thetas[k[n[0]]]), score=float(ub[n[0]]))
+                return
+            off = 1 << (level - 1)
+            ci = (gi[n, None] + [0, 0, off, off]).ravel()
+            cj = (gj[n, None] + [0, off, 0, off]).ravel()
+            on_map = (ci < h) & (cj < w)
+            search(level - 1, np.repeat(k[n], 4)[on_map], ci[on_map], cj[on_map])
+
+    step = 1 << levels
+    search(levels, *(v.ravel() for v in np.meshgrid(
+        np.arange(len(thetas)), np.arange(0, h, step), np.arange(0, w, step),
+        indexing='ij')))
+    return best
