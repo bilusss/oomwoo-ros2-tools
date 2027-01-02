@@ -177,7 +177,8 @@ def generate_launch_description() -> LaunchDescription:
         xacro_file = os.path.join(pkg_robot, 'urdf', 'robot.urdf.xacro')
         bridge_sim = os.path.join(pkg_robot, 'config', 'gz_bridge.yaml')
 
-        source = context.perform_substitution(LaunchConfiguration('odom_source'))
+        source = context.perform_substitution(
+            LaunchConfiguration('odom_source', default='ground_truth'))
         with_scans = source == 'scan_odometry'
         robot_description = ParameterValue(
             Command(['xacro ', xacro_file, ' odom_source:=',
