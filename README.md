@@ -29,6 +29,10 @@ map-and-clean live here so they build, test and version together.
 - **`oomwoo_sim_support`** — everything needed to run *and measure* the above headless
   in Gazebo: sim bring-up, a ground-truth pose publisher, the coverage meter, the
   kidnap injector, and the CLI regression runners.
+- **`oomwoo_dock`** — finding the charging dock with the LiDAR, reversing into it
+  (`dock.launch.py`), and the whole cycle around it: out of the dock, clean, home to
+  charge, back to the job (`dock_cycle`); see
+  [Cleaning from the dock](#cleaning-from-the-dock).
 - **`oomwoo_clean`** — cleaning-specific navigation, the home for the
   from-scratch cleaning-with-map rebuild. Ships the drive-to-goal behavior
   (`cleaning.launch.py`) and a nav-with-map launch (`nav.launch.py`); see
@@ -192,20 +196,103 @@ ros2 launch oomwoo_sim_support coverage_regression.launch.py gui:=true
 (Headless is the default; `gui:=true` needs a display, e.g. `docker run` with
 X11 forwarding as in the makerspet simulation tutorial.)
 
-### Pausing and resuming a coverage job
+### Pausing, resuming and repeating a coverage job
 
 ```bash
 ros2 service call /coverage_planner/pause  std_srvs/srv/Trigger   # stop, keep the place in the plan
 ros2 service call /coverage_planner/resume std_srvs/srv/Trigger   # go on from there
 ros2 service call /coverage_planner/cancel std_srvs/srv/Trigger   # end the job
+ros2 service call /coverage_planner/start  std_srvs/srv/Trigger   # when it is over: the next one
 ros2 topic echo /coverage_planner/status                          # JSON, latched
 ```
 
-`state` in the status is `waiting`, `cleaning`, `recovering`, `paused`, `done` or
-`cancelled`. While a job is paused anything else may drive the robot, for example
-to the dock: after `resume` it goes back to the waypoint it was at.
-With the planner parameter `autostart:=false` the job waits for
-`/coverage_planner/start`.
+After a pause the job is `stopping` until Nav2 has confirmed that its goal is over.
+Once it is `paused` anything else may drive the robot, for example to the dock: after
+`resume` it goes back to the waypoint it was at. With the planner parameter
+`autostart:=false` the first job waits for `start`, too.
+
+A new job plans the whole floor again. Before it starts, the planner calls
+`reset_coverage`, which whoever publishes `covered_grid` should offer (here
+`/coverage_meter/reset`). Without that service the old coverage would be wrong, so the
+planner ignores it, and the job cleans every row but fills no gaps.
+
+| `state` | `reason_code` | |
+|---|---|---|
+| `waiting` | `WAITING_FOR_START` | with `autostart:=false` |
+| `waiting` | `WAITING_FOR_MAP`, `WAITING_FOR_POSE`, `WAITING_FOR_NAV2` | what is still missing |
+| `cleaning` | empty | |
+| `recovering` | `BUMPER_OR_WEDGE` | backing away from something it has touched, or out of a tight spot |
+| `stopping`, then `paused` | `PAUSE_REQUESTED` | |
+| `stopping`, then `cancelled` | `CANCEL_REQUESTED` | |
+| `stopping`, then `done` | `SWEEP_COMPLETE` | all rows and gap-fill passes are done |
+| `stopping`, then `done` | `TARGET_REACHED` | with `stop_at_target:=true` |
+
+Other programs may rely on these codes: there can be more of them later, but none is
+renamed or gets another meaning.
+
+### Cleaning from the dock
+
+```bash
+ros2 launch oomwoo_sim_support dock_cycle.launch.py        # the robot wakes up in its dock
+
+ros2 service call /dock_cycle/start std_srvs/srv/Trigger   # clean, or go on with a paused job
+ros2 service call /dock_cycle/pause std_srvs/srv/Trigger   # stop right here, keep the job
+ros2 service call /dock_cycle/dock  std_srvs/srv/Trigger   # go home and stay there, keep the job
+ros2 service call /dock_cycle/stop  std_srvs/srv/Trigger   # end the job, stay here
+ros2 topic echo /dock_cycle/status                         # JSON, latched
+```
+
+`dock_cycle` hands the robot from the coverage planner to Nav2, from Nav2 to
+`dock_drive`, and back, so that only one of them drives at a time. The robot goes home
+when the job is done and when the battery is below 20 %. Once it has charged to 80 % it
+goes back to a job that a low battery interrupted. A docking counts only when
+`/battery_state` says that the battery is charging.
+
+If it does not get home, it has its pose checked and tries twice more. After that it no
+longer trusts the map and looks for the dock: `dock_search` drives around with nothing
+but the LiDAR, the odometry and the bumpers, and turns the robot's tail to one wall
+after the other, until the receivers see the dock's beacon. That also finds a dock that
+somebody has moved.
+
+When somebody carries the robot off in the middle of its work, `localization_health`
+sees that the LiDAR no longer fits the map. The robot stops, `localization_manager` looks
+for the new pose, and the job goes on. `dock_cycle` is also the behaviour behind its
+fallback, `dock_search`: without a clear answer the robot looks for its dock in the same
+way, and asks for the pose again as it drives. In the dock it knows where it is, charges,
+and goes back to the job. To try that:
+
+```bash
+ros2 service call /kidnap_injector/kidnap std_srvs/srv/Trigger               # carry it off
+ros2 launch oomwoo_sim_support dock_cycle.launch.py accept_confidence:=2.0   # no pose is clear enough
+```
+
+`/dock_cycle/status` is the state of the whole robot, in the format of
+`/coverage_planner/status`. While the planner has the robot, or the robot stands on the
+floor, it repeats the planner's status (see the table above). It adds:
+
+| `state` | `reason_code` | |
+|---|---|---|
+| `returning`, `docking` | `LOW_BATTERY`, `JOB_DONE`, `DOCK_REQUESTED` | why it goes home |
+| `returning`, `docking` | `DOCK_UNREACHABLE`, `DOCK_NOT_FOUND`, `NO_CHARGE` | the last try failed like this, the next one is running |
+| `docked` | `CHARGING_TO_RESUME` | goes on by itself when there is enough in the battery |
+| `docked` | empty | stays there |
+| `undocking` | empty, or one of the codes above | drives straight out of the bay |
+| `recovering` | `LOCALIZATION_LOST` | finds out where it is |
+| `searching` | `LOCALIZATION_LOST`, `DOCK_UNREACHABLE`, `DOCK_NOT_FOUND` | looks for the dock without the map |
+| `error` | `DOCK_NOT_FOUND`, `NO_CHARGE`, `DOCK_EXIT_BLOCKED` or `PLANNER_NOT_ANSWERING` | gave up; `start`, `dock` and `stop` still work |
+
+In the simulation `battery_sim` publishes `/battery_state`. It charges only while the
+robot really touches the contacts, and it runs 20 times as fast as a real battery
+(`battery_speedup`), so the job needs a charge on the way. For another world give
+`world`, `map`, the mouth of the dock in the map (`dock_x`, `dock_y`, `dock_yaw_deg`,
+pointing into the bay) and the robot's pose in the dock (`x_pose`, `y_pose`, `yaw`).
+
+The regression runs one whole cycle (~15 min). It passes if the robot charged on the way,
+cleaned 90 % of the floor and ended in its dock:
+
+```bash
+bash /ros_ws/src/oomwoo-ros2-tools/deploy/run_dock_regression.sh
+```
 
 ### Other vacuum models
 

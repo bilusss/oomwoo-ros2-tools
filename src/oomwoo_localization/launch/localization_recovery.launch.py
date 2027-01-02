@@ -46,6 +46,9 @@ def generate_launch_description() -> LaunchDescription:
     sim = ParameterValue(use_sim_time, value_type=bool)
     return LaunchDescription([
         DeclareLaunchArgument('use_sim_time', default_value='true'),
+        DeclareLaunchArgument(
+            'accept_confidence', default_value='0.15',
+            description='Commit a fix from this confidence on; 2.0 always falls back'),
         Node(
             package='oomwoo_localization', executable='localization_health',
             name='localization_health', output='screen',
@@ -57,5 +60,6 @@ def generate_launch_description() -> LaunchDescription:
         Node(
             package='oomwoo_localization', executable='localization_manager',
             name='localization_manager', output='screen',
-            parameters=[{'use_sim_time': sim}]),
+            parameters=[{'use_sim_time': sim, 'accept_confidence': ParameterValue(
+                LaunchConfiguration('accept_confidence'), value_type=float)}]),
     ])

@@ -91,6 +91,8 @@ def generate_launch_description() -> LaunchDescription:
         DeclareLaunchArgument('min_transit_len', default_value='0.7'),
         # escapes per run before the planner stops backing out (its default)
         DeclareLaunchArgument('max_escapes', default_value='100'),
+        # false: the planner waits for ~/start
+        DeclareLaunchArgument('autostart', default_value='true'),
         # absolute path to a sim-only keepout mask YAML (see
         # docs/KEEP_OUT_SIM_OPTIN.md); empty = off. Nav2's costmaps get the
         # KeepoutFilter and the coverage planner gets the same mask, so the
@@ -178,6 +180,8 @@ def generate_launch_description() -> LaunchDescription:
                      'long_axis_sweep': ParameterValue(
                          LaunchConfiguration('long_axis'), value_type=bool),
                      'executor': LaunchConfiguration('executor'),
+                     'autostart': ParameterValue(
+                         LaunchConfiguration('autostart'), value_type=bool),
                      'v_cruise': ParameterValue(
                          LaunchConfiguration('v_cruise'), value_type=float),
                      'min_transit_len': ParameterValue(
@@ -195,6 +199,7 @@ def generate_launch_description() -> LaunchDescription:
         remappings=[('map', '/map'),
                     ('coverage_ratio', ['/', coverage_source, '/ratio']),
                     ('covered_grid', ['/', coverage_source, '/covered_grid']),
+                    ('reset_coverage', ['/', coverage_source, '/reset']),
                     ('bump_map', '/bump_map'),
                     ('navigate_to_pose', '/navigate_to_pose'),
                     ('keepout_filter_mask', KEEPOUT_MASK_TOPIC)])

@@ -135,8 +135,9 @@ class GlobalRelocalizer(Node):
         ranges = np.asarray(msg.ranges, dtype=np.float64)
         n = ranges.size
         angles = msg.angle_min + np.arange(n) * msg.angle_increment
+        # the map is padded for beams of max_range; a longer one ends off the grid
         valid = (np.isfinite(ranges) & (ranges >= msg.range_min)
-                 & (ranges <= msg.range_max))
+                 & (ranges <= min(msg.range_max, self.max_range)))
         if self.stride > 1:
             keep = np.zeros(n, dtype=bool)
             keep[::self.stride] = True
@@ -203,7 +204,8 @@ class GlobalRelocalizer(Node):
     def _pose_msg(self, x, y, yaw, conf) -> PoseWithCovarianceStamped:
         msg = PoseWithCovarianceStamped()
         msg.header.frame_id = self.global_frame
-        msg.header.stamp = self.get_clock().now().to_msg()
+        # the robot was there when it took the scan, and the match takes a while
+        msg.header.stamp = self._scan.header.stamp
         msg.pose.pose.position.x = float(x)
         msg.pose.pose.position.y = float(y)
         msg.pose.pose.orientation.z = math.sin(yaw / 2.0)

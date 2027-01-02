@@ -25,6 +25,7 @@ from oomwoo_coverage.coverage_planner_node import (
     _dilate_round,
     _escape_cmd,
     _flood_fill,
+    _floor_to_clean,
     _free_mask,
     _grid_points,
     _min_dist_to_segment,
@@ -194,6 +195,40 @@ def test_nearest_true_prefers_close_cells():
     mask[9, 9] = True
     assert _nearest_true(mask, cx=4, cy=4) == (3, 3)
     assert _nearest_true(np.zeros((4, 4), dtype=bool), 1, 1, max_r=3) is None
+
+
+def _room_with_a_table():
+    """Return a 4 x 4 m room with table legs 0.40 m clear of each other, and its free mask."""
+    grid = np.zeros((80, 80), dtype=np.int16)
+    for row in (40, 49):
+        for col in (40, 49):
+            grid[row, col] = 100
+    return grid == 0, _free_mask(grid, 4)
+
+
+def test_a_robot_between_table_legs_plans_the_room():
+    floor, free = _room_with_a_table()
+    nook = _flood_fill(free, (44, 44))
+    assert 0 < nook.sum() < 50                      # the robot fits, the grown legs close it in
+    part, seed = _floor_to_clean(free, floor, 44, 44)
+    assert part.sum() > 1000 and not (part & nook).any()
+    assert part[seed] and abs(seed[0] - 44) < 15 and abs(seed[1] - 44) < 15
+    # and from anywhere else it is the part the robot stands in, as ever
+    part, seed = _floor_to_clean(free, floor, 10, 20)
+    assert seed == (20, 10) and (part == _flood_fill(free, (20, 10))).all()
+
+
+def test_a_robot_in_a_closed_closet_cleans_the_closet():
+    grid = np.zeros((80, 80), dtype=np.int16)
+    grid[12, :13] = grid[:13, 12] = 100             # walls around 0.6 x 0.6 m
+    free = _free_mask(grid, 4)
+    closet = _flood_fill(free, (4, 4))
+    assert 0 < 10 * closet.sum() < free.sum()
+    part, _ = _floor_to_clean(free, grid == 0, 4, 4)
+    assert (part == closet).all()
+    # a robot whose own cell has no room around it does not look behind the wall
+    part, seed = _floor_to_clean(free, grid == 0, 10, 10)
+    assert part[seed] and (part == closet).all()
 
 
 class _FakeNav:

@@ -60,8 +60,8 @@ which is why the estimate is kept in the body frame and moved by each command.
 
 With exit_when_done (the default) the node exits once the attempt is over:
 code 0 when docked, 1 when it gave up. A launch file can end on that, so a
-finished run needs no Ctrl-C, and nothing is left publishing zero velocity
-over whatever drives the robot next.
+finished run needs no Ctrl-C. Without it the node stays, and ~/enable starts the
+next attempt; in between it leaves cmd_vel to whatever drives the robot next.
 """
 
 import math
@@ -107,7 +107,8 @@ DEFAULTS = {
     'k_lateral': 2.5,
     'k_heading': 1.8,
     'omega_max': 0.8,
-    'pose_timeout_s': 3.0,        # no fix for this long: go back to searching
+    'pose_timeout_s': 3.0,        # no fix for this long: stop and wait for one
+    'hold_timeout_s': 15.0,       # no fix for this long: give up this attempt
     'search_omega': 0.5,          # rad/s, spinning to look for the dock
     'search_omega_beacon': 0.0,   # beacon in view: stop and let the LiDAR fit
     'search_max_turns': 2.0,      # give up after this much spinning
@@ -138,6 +139,7 @@ class DockDrive(Node):
         self.odom = None
         self.cmd = Twist()
         self.health = HealthBeat(self)
+        self.driving = False          # the last command may still be moving the robot
         self._docked_val = None
         latched = QoSProfile(
             depth=1, history=QoSHistoryPolicy.KEEP_LAST,
@@ -170,6 +172,9 @@ class DockDrive(Node):
 
     def _on_enable(self, msg: Bool) -> None:
         self.enabled = bool(msg.data)
+        if self.enabled:              # every attempt starts from nothing
+            self.attempts = self.confirms = 0
+            self.est = self.t_fix = None
         self.searched = 0.0
         self._set_state('SEARCH' if self.enabled else 'IDLE')
 
@@ -206,8 +211,11 @@ class DockDrive(Node):
     def _step(self) -> None:
         """Run the state machine and publish a command."""
         if not self.enabled or self.state in ('IDLE', 'DONE'):
-            self._send(0.0, 0.0)
+            if self.driving:
+                self._send(0.0, 0.0)
+                self.driving = False
             return
+        self.driving = True
         age = (None if self.t_fix is None
                else (self.get_clock().now() - self.t_fix).nanoseconds * 1e-9)
         lost = self.est is None or age is None or age > self._p('pose_timeout_s')
@@ -217,10 +225,17 @@ class DockDrive(Node):
             # spinning and never arrive (4 of 12 docked with that rule, 10
             # without). Fits are intermittent and odometry covers the gaps. Near
             # the mouth spinning would also sweep the robot through the dock.
+            self._send(0.0, 0.0)
+            if age is not None and age > self._p('hold_timeout_s'):
+                # Standing still shows the LiDAR nothing new. In 111 dockings a
+                # gap ended within 5 s, or it lasted for a minute and more.
+                self.get_logger().warn('no dock fix for %.1f s; giving up' % age)
+                self._set_state('IDLE')
+                self._finish(1)
+                return
             self.get_logger().warn(
                 'no dock fix for %.1f s; holding' % (age or 0.0),
                 throttle_duration_sec=2.0)
-            self._send(0.0, 0.0)
             return
         if lost:
             self.confirms = 0

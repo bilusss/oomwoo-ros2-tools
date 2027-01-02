@@ -44,6 +44,7 @@ def generate_launch_description():
         DeclareLaunchArgument('dock_x', default_value='-2.11'),
         DeclareLaunchArgument('dock_y', default_value='-0.5'),
         DeclareLaunchArgument('dock_yaw_deg', default_value='180.0'),
+        DeclareLaunchArgument('auto_start', default_value='true'),
         DeclareLaunchArgument('exit_when_done', default_value='true'),
         Node(
             package='oomwoo_sim_support',
@@ -65,6 +66,7 @@ def generate_launch_description():
             PythonLaunchDescriptionSource(dock_launch),
             launch_arguments={
                 'use_sim_time': use_sim_time,
+                'auto_start': LaunchConfiguration('auto_start'),
                 'exit_when_done': LaunchConfiguration('exit_when_done'),
             }.items(),
         ),

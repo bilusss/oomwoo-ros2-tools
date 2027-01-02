@@ -30,6 +30,7 @@ Coverage and efficiency are computed from the robot's *ground-truth* pose
   sub  /ground_truth/pose  geometry_msgs/PoseStamped
   pub  ~/ratio         std_msgs/Float32
   pub  ~/efficiency    std_msgs/Float32
+  srv  ~/reset         std_srvs/Trigger   (start over, for the next cleaning job)
 Emits a machine-parseable ``COVERAGE_REPORT ...`` log line every second.
 """
 
@@ -53,6 +54,8 @@ from rclpy.qos import (
 )
 
 from std_msgs.msg import Bool, Float32
+
+from std_srvs.srv import Trigger
 
 FREE = 0
 OCC_THRESH = 50
@@ -130,6 +133,7 @@ class CoverageMeter(Node):
             Bool, '~/sim_unstable', latched_qos())
         self.covered_pub = self.create_publisher(
             OccupancyGrid, '~/covered_grid', latched_qos())
+        self.create_service(Trigger, '~/reset', self._on_reset)
         self.create_timer(1.0, self._report)
         self.get_logger().info('coverage_meter up; waiting for /map + truth')
 
@@ -183,11 +187,26 @@ class CoverageMeter(Node):
     def _on_active(self, msg: Bool) -> None:
         if msg.data and not self.job_active:
             self.job_active = True
-            self.path_len = 0.0
-            self.revisit_len = 0.0
-            self.last_xy = None
-            self.t_start = self.get_clock().now()
+            self._restart_accounting()
             self.get_logger().info('cleaning job active: path/time accounting reset')
+
+    def _restart_accounting(self) -> None:
+        self.path_len = 0.0
+        self.revisit_len = 0.0
+        self.last_xy = None
+        self.t_start = self.get_clock().now()
+
+    def _on_reset(self, _request, response):
+        """Start over: nothing is covered, path and time count from now."""
+        if self.covered is not None:
+            self.covered[:] = False
+        self.t_target = None
+        self.target_hit = False
+        self._restart_accounting()
+        self._report()      # before the answer: the latched grid must not be the old one
+        self.get_logger().info('reset: coverage and path/time accounting start over')
+        response.success = True
+        return response
 
     def _on_pose(self, msg: PoseStamped) -> None:
         if self.info is None:
