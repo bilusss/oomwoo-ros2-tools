@@ -104,6 +104,13 @@ def generate_launch_description() -> LaunchDescription:
         # The regression launches pin robot_model:=oomwoo_one so CI gates stay
         # reproducible regardless of the machine's kaia config.
         DeclareLaunchArgument('robot_model', default_value='config'),
+        # Who owns /odom and odom->base_footprint, as in oomwoo_gazebo's
+        # world.launch.py. ground_truth knows where the robot is even while its
+        # wheels spin against a piece of furniture; robot_wheels does not;
+        # scan_odometry (oomwoo_localization) puts the wheels right by the LiDAR.
+        DeclareLaunchArgument(
+            'odom_source', default_value='ground_truth',
+            choices=['ground_truth', 'robot_wheels', 'scan_odometry']),
     ]
     with_nav = IfCondition(LaunchConfiguration('with_nav'))
     gui = IfCondition(LaunchConfiguration('gui'))
@@ -225,8 +232,12 @@ def generate_launch_description() -> LaunchDescription:
         xacro_file = os.path.join(pkg_robot, 'urdf', 'robot.urdf.xacro')
         bridge_sim = os.path.join(pkg_robot, 'config', 'gz_bridge.yaml')
 
+        source = context.perform_substitution(LaunchConfiguration('odom_source'))
+        with_scans = source == 'scan_odometry'
         robot_description = ParameterValue(
-            Command(['xacro ', xacro_file]), value_type=str)
+            Command(['xacro ', xacro_file, ' odom_source:=',
+                     'robot_wheels' if with_scans else source]),
+            value_type=str)
         rsp = Node(
             package='robot_state_publisher',
             executable='robot_state_publisher', output='screen',
@@ -235,7 +246,14 @@ def generate_launch_description() -> LaunchDescription:
         bridge = Node(
             package='ros_gz_bridge', executable='parameter_bridge',
             output='screen',
-            parameters=[{'config_file': bridge_sim, 'use_sim_time': True}])
+            parameters=[{'config_file': bridge_sim, 'use_sim_time': True}],
+            # /odom and its transform are scan_odometry's then
+            remappings=[('/odom', '/odom_wheel'), ('/tf', '/tf_wheel')]
+            if with_scans else [])
+        odometry = [Node(
+            package='oomwoo_localization', executable='scan_odometry',
+            output='screen', parameters=[{'use_sim_time': True}],
+            remappings=[('wheel_odom', '/odom_wheel')])] if with_scans else []
         # EVENT-BASED spawn (mirrors kaiaai's world.launch.py): create runs
         # immediately and WAITS on its own -timeout for Gazebo + the
         # robot_description topic to be ready, instead of firing on a fixed
@@ -283,7 +301,8 @@ def generate_launch_description() -> LaunchDescription:
                 'GZ_SIM_RESOURCE_PATH',
                 os.pathsep.join([os.path.join(pkg_gazebo, 'models'),
                                  pkg_robot])),
-            *keepout_actions, rsp, bridge, spawn, nav_on_spawn, nav_on_localized,
+            *keepout_actions, rsp, bridge, *odometry, spawn, nav_on_spawn,
+            nav_on_localized,
         ]
 
     # Gazebo via the official ros_gz_sim wrapper (mirrors kaiaai): it
