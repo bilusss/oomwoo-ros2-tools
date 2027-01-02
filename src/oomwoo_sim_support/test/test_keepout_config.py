@@ -71,6 +71,17 @@ class KeepoutConfigTests(unittest.TestCase):
             self.assertEqual(params['plugins'],
                              ['static_layer', 'inflation_layer'])
 
+    def test_the_whole_body_stays_out_of_a_zone(self):
+        nav = yaml.safe_load(self.nav.read_text())
+        nav['global_costmap']['global_costmap']['ros__parameters'].update({
+            'robot_radius': .1, 'inflation_layer': {'inflation_radius': .25}})
+        self.nav.write_text(yaml.safe_dump(nav), encoding='utf-8')
+        data = yaml.safe_load(self.build()[0].read_text())
+        params = data['global_costmap']['global_costmap']['ros__parameters']
+        self.assertEqual(params['robot_radius'], .1745)
+        self.assertEqual(params['inflation_layer']['inflation_radius'], .1)
+        self.assertEqual(params['keepout_inflation']['inflation_radius'], .2345)
+
     def test_dimensions_differ_fail_closed(self):
         self.pgm('mask.pgm', bytes([255] * 19 + [0]), 5, 4)
         with self.assertRaisesRegex(ValueError, 'dimensions'):

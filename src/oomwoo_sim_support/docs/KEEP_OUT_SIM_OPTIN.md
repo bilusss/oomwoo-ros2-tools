@@ -18,6 +18,11 @@ global and local costmaps. Stock Nav2 params are unchanged; the overlay
 is removed at launch shutdown. Dedicated mask and type-0 info servers
 are lifecycle managed. Omit keepout_mask to retain stock behavior.
 
+Stock Nav2 params let the robot's centre come within 0.10 m of furniture,
+so that it can thread narrow gaps. Around a zone that would let the body in.
+The overlay therefore sets the global costmap back to the body's radius; with
+a mask, narrow gaps are as passable as without, but no longer cost more.
+
 ## Reproducible validation (2026-10-29)
 
 At this contribution's exact commit, from the repository root:

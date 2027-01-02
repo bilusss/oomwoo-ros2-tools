@@ -127,6 +127,7 @@ def build_keepout_overlay(
     nav = yaml.safe_load(Path(nav_params_file).read_text(encoding='utf-8'))
     if not isinstance(nav, dict):
         raise ValueError('invalid Nav2 parameters')
+    costmaps = []
     for costmap in ('global_costmap', 'local_costmap'):
         try:
             params = nav[costmap][costmap]['ros__parameters']
@@ -137,6 +138,16 @@ def build_keepout_overlay(
             raise ValueError('invalid robot radius')
         if params.get('filters'):
             raise ValueError(f'{costmap} already has filters')
+        costmaps.append((params, radius))
+    body = max(radius for _, radius in costmaps)
+    for params, radius in costmaps:
+        if radius < body:
+            # A costmap has one hard limit, for furniture and for zones. Below
+            # the body's radius it lets the robot thread narrow gaps, but it
+            # would also let the body into a zone. So take the body's radius,
+            # and have the inflation layer block what it blocked around furniture.
+            params['robot_radius'] = body
+            params['inflation_layer']['inflation_radius'] = radius
         params['filters'] = ['keepout_filter', 'keepout_inflation']
         params['keepout_filter'] = {
             'plugin': 'nav2_costmap_2d::KeepoutFilter',
@@ -148,7 +159,7 @@ def build_keepout_overlay(
         params['keepout_inflation'] = {
             'plugin': 'nav2_costmap_2d::InflationLayer',
             'enabled': True,
-            'inflation_radius': round(radius + 0.06, 4),
+            'inflation_radius': round(body + 0.06, 4),
             'cost_scaling_factor': 5.0,
         }
     target = Path(output_dir)
