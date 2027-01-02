@@ -1,117 +1,114 @@
 {
-  "name": "dock3",
+  "name": "push1",
   "kit_ref": "m11",
   "arms": [
     {
       "inst": "1",
-      "ref": "7a9ce2a05c083f1e5c68217bc7072f45b2d0c3c6"
+      "ref": "5a0767954354699b17bc24c56936a4d23a5a5f49"
+    },
+    {
+      "inst": "2",
+      "ref": "aa958ab40c73f8e90ebfba704d70adbf59c05a53"
     }
   ],
   "cases": [
     {
-      "label": "a9a72d277_r",
-      "world": "sd:sd_9a72d277",
-      "executor": "reactive",
-      "runs": 1,
-      "script": "gh_dock_run.sh",
-      "args": "battery_charge_w:=120.0"
-    },
-    {
-      "label": "ad41feb2e_r",
-      "world": "sd:sd_d41feb2e",
-      "executor": "reactive",
-      "runs": 1,
-      "script": "gh_dock_run.sh",
-      "args": "battery_charge_w:=120.0"
-    },
-    {
-      "label": "a4622525a_r",
-      "world": "sd:sd_4622525a",
-      "executor": "reactive",
-      "runs": 1,
-      "script": "gh_dock_run.sh",
-      "args": "battery_charge_w:=120.0"
-    },
-    {
       "label": "a01e6ff14_r",
       "world": "sd:sd_01e6ff14",
       "executor": "reactive",
-      "runs": 1,
-      "script": "gh_dock_run.sh",
-      "args": "battery_charge_w:=120.0"
-    },
-    {
-      "label": "ac75a7f14_r",
-      "world": "sd:sd_c75a7f14",
-      "executor": "reactive",
-      "runs": 1,
-      "script": "gh_dock_run.sh",
-      "args": "battery_charge_w:=120.0"
-    },
-    {
-      "label": "a4a785828_r",
-      "world": "sd:sd_4a785828",
-      "executor": "reactive",
-      "runs": 1,
-      "script": "gh_dock_run.sh",
-      "args": "battery_charge_w:=120.0"
-    },
-    {
-      "label": "a9f259b03_r",
-      "world": "sd:sd_9f259b03",
-      "executor": "reactive",
-      "runs": 1,
-      "script": "gh_dock_run.sh",
-      "args": "battery_charge_w:=120.0"
+      "runs": 2,
+      "args": "odom_source:=robot_wheels"
     },
     {
       "label": "a43f2fe58_r",
       "world": "sd:sd_43f2fe58",
       "executor": "reactive",
-      "runs": 1,
-      "script": "gh_dock_run.sh",
-      "args": "battery_charge_w:=120.0"
+      "runs": 2,
+      "args": "odom_source:=robot_wheels"
+    },
+    {
+      "label": "a4622525a_r",
+      "world": "sd:sd_4622525a",
+      "executor": "reactive",
+      "runs": 2,
+      "args": "odom_source:=robot_wheels"
+    },
+    {
+      "label": "a4a785828_r",
+      "world": "sd:sd_4a785828",
+      "executor": "reactive",
+      "runs": 2,
+      "args": "odom_source:=robot_wheels"
+    },
+    {
+      "label": "a9a72d277_r",
+      "world": "sd:sd_9a72d277",
+      "executor": "reactive",
+      "runs": 2,
+      "args": "odom_source:=robot_wheels"
+    },
+    {
+      "label": "a9f259b03_r",
+      "world": "sd:sd_9f259b03",
+      "executor": "reactive",
+      "runs": 2,
+      "args": "odom_source:=robot_wheels"
     },
     {
       "label": "aac7ce973_r",
       "world": "sd:sd_ac7ce973",
       "executor": "reactive",
-      "runs": 1,
-      "script": "gh_dock_run.sh",
-      "args": "battery_charge_w:=120.0"
+      "runs": 2,
+      "args": "odom_source:=robot_wheels"
+    },
+    {
+      "label": "ac75a7f14_r",
+      "world": "sd:sd_c75a7f14",
+      "executor": "reactive",
+      "runs": 2,
+      "args": "odom_source:=robot_wheels"
+    },
+    {
+      "label": "ad41feb2e_r",
+      "world": "sd:sd_d41feb2e",
+      "executor": "reactive",
+      "runs": 2,
+      "args": "odom_source:=robot_wheels"
     },
     {
       "label": "af9cb46b7_r",
       "world": "sd:sd_f9cb46b7",
       "executor": "reactive",
-      "runs": 1,
-      "script": "gh_dock_run.sh",
-      "args": "battery_charge_w:=120.0"
+      "runs": 2,
+      "args": "odom_source:=robot_wheels"
     },
     {
       "label": "tr_reactive",
       "world": "test_room",
       "executor": "reactive",
-      "runs": 2,
-      "script": "gh_dock_run.sh",
-      "args": "battery_charge_w:=120.0"
+      "runs": 3,
+      "args": "odom_source:=robot_wheels"
     },
     {
       "label": "tr_nav2",
       "world": "test_room",
       "executor": "nav2",
       "runs": 2,
-      "script": "gh_dock_run.sh",
-      "args": "battery_charge_w:=120.0"
+      "args": "odom_source:=robot_wheels"
     },
     {
-      "label": "tr_commands",
-      "world": "test_room",
+      "label": "lr_reactive",
+      "world": "living_room",
       "executor": "reactive",
-      "runs": 2,
-      "script": "gh_dock_run.sh",
-      "args": "battery_charge_w:=120.0",
-      "probe": "--commands 60:pause 75:start 120:dock 200:start 260:dock 275:start"
+      "runs": 4,
+      "args": "odom_source:=robot_wheels"
+    },
+    {
+      "label": "lr_nav2",
+      "world": "living_room",
+      "executor": "nav2",
+      "runs": 3,
+      "args": "odom_source:=robot_wheels"
     }
   ]
 }
