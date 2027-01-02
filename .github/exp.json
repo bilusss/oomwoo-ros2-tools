@@ -1,10 +1,14 @@
 {
-  "name": "cycle1",
+  "name": "cycle2",
   "kit_ref": "m11",
   "arms": [
     {
       "inst": "1",
-      "ref": "86fad77bcf5e08c533e23934a1f3b481d77a927f"
+      "ref": "48c56e61bc84d699aa09528f8199c4a2c04f9278"
+    },
+    {
+      "inst": "2",
+      "ref": "8f86fbe91a844aa3672c96417dad7c9af9594783"
     }
   ],
   "cases": [
