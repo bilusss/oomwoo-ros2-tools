@@ -18,11 +18,11 @@ Odometry from the wheels, put right by the LiDAR.
 A vacuum touches things all the time, and then its wheels slip: they turn while
 the robot stays where it is. In furnished flats the encoders are off by 20 m and
 several whole turns after a quarter of an hour, and AMCL loses the robot. This
-node compares each scan with the one before and takes back what the wheels
-slipped (scan_odometry.py), so that /odom can be trusted in contact as well.
+node compares each scan with one it kept from a moment ago and takes back what
+the wheels slipped (scan_odometry.py), so odom holds in contact as well.
 
   sub  wheel_odom  nav_msgs/Odometry      (the pose; the twist is passed on)
-  sub  scan        sensor_msgs/LaserScan
+  sub  scan        sensor_msgs/LaserScan  (the stamp is that of the first beam)
   tf   base_frame -> frame of the scan    (once: where the LiDAR sits)
   pub  odom        nav_msgs/Odometry      (at the rate of the wheels)
   tf   odom_frame -> base_frame
@@ -73,7 +73,9 @@ class ScanOdometryNode(Node):
         self.tf = TransformBroadcaster(self)
         self.buffer = Buffer()
         self.listener = TransformListener(self.buffer, self)
-        self.create_subscription(Odometry, 'wheel_odom', self._on_wheels, 20)
+        # best effort, as drivers send it: a reliable subscription would get nothing
+        self.create_subscription(
+            Odometry, 'wheel_odom', self._on_wheels, qos_profile_sensor_data)
         self.create_subscription(LaserScan, 'scan', self._on_scan, qos_profile_sensor_data)
 
     def _on_scan(self, msg: LaserScan) -> None:
@@ -99,7 +101,7 @@ class ScanOdometryNode(Node):
         p, t = msg.pose.pose.position, _seconds(msg.header.stamp)
         self.odometry.on_wheels(t, p.x, p.y, _heading(msg.pose.pose.orientation))
         if self.scan is not None:
-            took = len(self.scan.ranges) * self.scan.time_increment
+            took = (len(self.scan.ranges) - 1) * self.scan.time_increment
             if _seconds(self.scan.header.stamp) + took <= t:
                 scan, self.scan = self.scan, None
                 self._compare(scan)

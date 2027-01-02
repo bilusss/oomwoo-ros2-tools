@@ -14,16 +14,16 @@
 """
 The odometry of a robot whose wheels slip, put right by its LiDAR (no ROS here).
 
-Between two scans ScanOdometry follows the wheels. Then it compares the two
-scans: each point of the new one is moved by what the wheels say and should lie
-on the wall that the last scan saw in that direction. How far off the points
-are tells how far the robot really went and turned.
+Between two scans ScanOdometry follows the wheels. A new scan is compared with
+one that it kept from a moment ago: each point is moved by what the wheels say,
+and should then lie on the wall that the kept scan saw in that direction. How
+far off the points are tells how far the robot really went and turned.
 
-The wheels stay the better of the two while they roll, so their word is one
-more measurement, and it weighs as much as all beams together. But the further
-the beams disagree with it, the less it weighs, and a slip drops out. Along a
-bare corridor the walls say nothing about the way, and the word of the wheels
-is all there is.
+The wheels are the better of the two while they roll, so their word is one more
+measurement, and it weighs as much as all beams together. But the further the
+beams disagree with it, the less it weighs, and a slip drops out. Along a bare
+corridor the walls say nothing about the way, and the word of the wheels is all
+there is.
 """
 
 import math
@@ -122,37 +122,38 @@ class ScanOdometry:
 
     def on_scan(self, t, ranges, angles, lidar, after=None):
         """
-        Compare a scan with the one before, and take back what the wheels slipped.
+        Compare a scan with the kept one, and take back what the wheels slipped.
 
         Call it once the wheels have been heard up to the end of the scan. ranges
         and angles are those of the beams that hit something, lidar is the place of
         the LiDAR on the robot (x, y, heading). after says how long after t each
         beam was measured, if the LiDAR turns and does not see all at once.
         """
-        if not self._said or not self._said[0][0] <= t <= self._said[-1][0]:
-            return
         points = np.stack([lidar[0] + ranges * np.cos(angles + lidar[2]),
                            lidar[1] + ranges * np.sin(angles + lidar[2])], 1)
-        here = self.at(t)
-        if after is not None:               # the robot moved while the LiDAR turned
-            p = self.at(t + after)
-            c, s = np.cos(p[:, 2] - here[2]), np.sin(p[:, 2] - here[2])
-            ch, sh = math.cos(here[2]), math.sin(here[2])
-            dx, dy = p[:, 0] - here[0], p[:, 1] - here[1]
-            points = np.stack([
-                ch * dx + sh * dy + c * points[:, 0] - s * points[:, 1],
-                ch * dy - sh * dx + s * points[:, 0] + c * points[:, 1]], 1)
-        step = np.median(np.abs(np.diff(angles))) if len(angles) > 1 else 0.0
-        scan = Scan(points, np.array(lidar[:2]), step)
-        wheels = self._at(t, (4, 5, 6))
-        last, self._last = self._last, (t, here, wheels)
-        if last is None or not 0.0 < t - last[0] <= self.max_gap:
-            self._kept = scan, here
+        if len(points) < self.min_beams:
             return
-        rolled = relative(last[2], wheels)              # since the last scan
+        times = np.full(len(points), t) if after is None else t + after
+        t = times.max()                     # from here on: the end of the scan
+        if not self._said or times.min() < self._said[0][0] - 0.02 or t > self._said[-1][0]:
+            return
+        here, wheels = self._at(t, (1, 2, 3)), self._at(t, (4, 5, 6))
+        last, self._last = self._last, (t, here, wheels)
+        # the points as the robot sees them from where it is now, if the wheels are right
+        points = self._move(points, [relative(wheels, w) for w in self._at(times, (4, 5, 6))]
+                            if after is not None else np.zeros((len(points), 3)))
+        step = np.median(np.abs(np.diff(angles)))
+        if last is None or not 0.0 < t - last[0] <= self.max_gap:
+            self._kept = Scan(points, np.array(lidar[:2]), step), here
+            return
         kept, origin = self._kept
-        seen = self._match(kept, scan, relative(origin, last[1]),
-                           relative(origin, compose(last[1], rolled)), relative(origin, here))
+        # a slip grows from the last scan on: the later a beam, the more of it is in there
+        share = np.clip((times - last[0]) / (t - last[0]), 0.0, 1.0)[:, None]
+        before, rolled = relative(origin, last[1]), relative(last[2], wheels)
+        told = relative(origin, compose(last[1], rolled))
+        # how well the last pose is known: the end of a scan that takes time less well
+        sure = 1.0 / (0.002 if after is None else 0.02) ** 2
+        seen = self._match(kept, points, share, before, told, relative(origin, here), sure)
         true = compose(origin, seen)
         self._said = [[t, *true, *wheels]] + [
             [s[0], *compose(true, relative(here, s[1:4])), *s[4:]] for s in self._said if s[0] > t]
@@ -164,50 +165,67 @@ class ScanOdometry:
         self._way = np.where(slipped, np.sign(rolled), 0.0)
         self.grip = np.clip(went / np.where(slipped, rolled, 1.0), 0.0, 1.0)
         if math.hypot(seen[0], seen[1]) > self.keep[0] or abs(seen[2]) > self.keep[1]:
-            self._kept = scan, true
+            points = self._move(points, told + share * (seen - told))
+            points = (points - seen[:2]) @ np.array(
+                [[math.cos(seen[2]), -math.sin(seen[2])], [math.sin(seen[2]), math.cos(seen[2])]])
+            self._kept = Scan(points, np.array(lidar[:2]), step), true
 
-    def _match(self, kept, scan, before, wheels, guess):
+    @staticmethod
+    def _move(points, poses):
+        """Return each point as seen from outside, its robot being at its own pose."""
+        x, y, heading = np.asarray(poses).T
+        c, s = np.cos(heading), np.sin(heading)
+        return np.stack([x + c * points[:, 0] - s * points[:, 1],
+                         y + s * points[:, 0] + c * points[:, 1]], 1)
+
+    def _match(self, kept, points, share, before, wheels, guess, sure):
         """
         Return where the robot is, as seen from the kept scan.
 
         before is where it was at the last scan, wheels where it is if the wheels
         rolled since then, and guess if they went on slipping as before.
         """
-        if kept.wall.sum() < self.min_beams or len(scan.points) < self.min_beams:
+        if kept.wall.sum() < self.min_beams:
             return guess
-        best = self._fit(kept, scan, wheels, wheels)
+        best = self._fit(kept, points, share, wheels, wheels, sure)
         moved = np.abs(best[1] - wheels) > (0.01, 0.01, 0.02)
         if best[0] > 0.5 or moved.any():
             # the wheels may have turned far while the robot stood: start from there too
             for start in (guess, (before + wheels) / 2.0, before):
-                other = self._fit(kept, scan, wheels, start)
+                other = self._fit(kept, points, share, wheels, start, sure)
                 if other[0] < best[0] - 0.02:
                     best = other
         return best[1] if best[2] >= self.min_beams else guess
 
-    def _fit(self, kept, scan, wheels, start):
-        """Least squares from start: (how badly it fits, the motion, beams used)."""
-        m = np.array(start, float)
+    def _fit(self, kept, points, share, wheels, start, sure):
+        """Least squares from start: (how badly it fits, the pose, beams used)."""
+        # two unknowns: how wrong the pose at the last scan was, and the one of the wheels now
+        d0, d1 = np.zeros(3), np.array(start, float) - wheels
         for k in range(10):
-            c, s = math.cos(m[2]), math.sin(m[2])
-            turned = scan.points @ np.array([[c, s], [-s, c]])
-            points = turned + m[:2]
-            i = kept.nearest(points)
+            poses = wheels + (1.0 - share) * d0 + share * d1
+            p = self._move(points, poses)
+            arm = p - poses[:, :2]
+            i = kept.nearest(p)
             n = kept.normal[i]
-            off = ((points - kept.points[i]) * n).sum(1)
+            off = ((p - kept.points[i]) * n).sum(1)
             wall = kept.wall[i]
             use = wall & (np.abs(off) < self.reach * (2.5 if k < 2 else 1.0))
             # Cauchy weights, for the beams and for the wheels: what fits badly counts little
             w = use / (self.sigma_scan ** 2 + off ** 2)
             # the beams speak first: if the wheels had their full say from the start,
             # the fit would stay with them
-            h = (1e3, 1e3, 1e2) if k < 5 else 1.0 / (self.sigma_wheels ** 2 + (m - wheels) ** 2)
-            j = np.stack([n[:, 0], n[:, 1], n[:, 1] * turned[:, 0] - n[:, 0] * turned[:, 1]], 1)
-            d = np.linalg.solve((j * w[:, None]).T @ j + np.diag(h),
-                                -(j * (w * off)[:, None]).sum(0) - h * (m - wheels))
-            m += d
+            h = np.array([1e3, 1e3, 1e2]) if k < 5 else \
+                1.0 / (self.sigma_wheels ** 2 + (d1 - d0) ** 2)
+            j = np.stack([n[:, 0], n[:, 1], n[:, 1] * arm[:, 0] - n[:, 0] * arm[:, 1]], 1)
+            j = np.hstack([(1.0 - share) * j, share * j])
+            a = (j * w[:, None]).T @ j
+            b = -(j * (w * off)[:, None]).sum(0)
+            a += np.block([[np.diag(sure + h), -np.diag(h)], [-np.diag(h), np.diag(h)]])
+            b -= np.concatenate([sure * d0 - h * (d1 - d0), h * (d1 - d0)])
+            d = np.linalg.solve(a, b)
+            d0, d1 = d0 + d[:3], d1 + d[3:]
             if k > 5 and np.abs(d).max() < 2e-4:
                 break
         far = math.log1p((self.reach / self.sigma_scan) ** 2)
         bad = np.where(use, np.log1p((off / self.sigma_scan) ** 2), far)[wall]
-        return (bad.mean() if len(bad) else far), m, int(use.sum())
+        return (bad.mean() if len(bad) else far), wheels + d1, int(use.sum())
